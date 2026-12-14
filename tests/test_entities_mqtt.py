@@ -703,6 +703,8 @@ class EntityMqttTests(unittest.TestCase):
         sensor = SENSOR_MODULE.GritHubAutomaticLockTimeSensor(self.coordinator, ENTRY_ID)
         for value, expected in (
             (None, None), ("", None), ("25:10", None), ("00:00:00", "00:00"),
+            ("10:00 PM", "22:00"), ("12:00 PM", "12:00"), ("12:00 AM", "00:00"),
+            ("13:00 PM", None), ("10:60 PM", None), (123, None),
             ("17:45", "17:45"), ("19:05:00", "19:05"),
         ):
             self.coordinator.data["hub"]["automaticGritLockTime"] = value

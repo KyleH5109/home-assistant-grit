@@ -145,7 +145,7 @@ class GritHubAutomaticLockTimeSensor(GritHubEntity, SensorEntity):
         value = self.hub_data.get("automaticGritLockTime")
         if not isinstance(value, str):
             return None
-        for fmt in ("%H:%M:%S", "%H:%M"):
+        for fmt in ("%H:%M:%S", "%H:%M", "%I:%M %p"):
             try:
                 return datetime.strptime(value, fmt).strftime("%H:%M")
             except ValueError:
