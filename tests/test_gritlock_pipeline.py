@@ -499,6 +499,91 @@ class GritlockPipelineTests(unittest.IsolatedAsyncioTestCase):
         instance._maybe_seed_gritlock_state_from_rest(devices=devices)
         return instance, api
 
+    async def test_command_count_excludes_earlier_reports_and_expires_on_new_lock_data(self):
+        instance, api = self.offline_shop()
+        api.collections["trigger"][1]["onlineStatus"] = True
+        await instance._async_update_data()
+        shop = LOCK_MODULE.GritHubSystemLock(instance)
+        await self.settle(instance, (("trigger-one", 1, 1),))
+        with (
+            mock.patch.object(LOCK_MODULE, "HUB_CONFIRM_TIMEOUT", 0.01),
+            self.assertRaisesRegex(entity_tests.HomeAssistantError, "missing 2"),
+        ):
+            await shop.async_lock()
+        instance.handle_mqtt_message("hub-expected", "trigger", "trigger-two", "sts", {"rssi": -55})
+        self.assertEqual(shop.extra_state_attributes["unconfirmed_trigger_count"], 2)
+        await self.settle(instance, (("trigger-two", 1, 1),))
+        self.assertIs(shop.is_locked, True)
+        self.assertNotIn("unconfirmed_trigger_count", shop.extra_state_attributes)
+
+    async def test_status_cannot_replace_polled_peer_under_live_authority(self):
+        instance, _ = self.offline_shop()
+        await self.settle(instance, (("trigger-one", 1, 1),))
+        await instance._async_update_data()
+        self.assertTrue(instance.handle_mqtt_message(
+            "hub-expected", "trigger", "trigger-one", "sts", {"gls": 0, "rssi": -56}
+        ))
+        self.assertIs(instance.trigger_lock_state(instance.data["devices"]["trigger"][0]), True)
+        self.assertIs(instance.gritlock_state, True)
+
+    async def test_returning_status_fills_only_missing_reading_during_live_burst(self):
+        instance, api = self.offline_shop()
+        returning = api.collections["trigger"][1]
+        returning["onlineStatus"] = True
+        returning.pop("gritLockState")
+        await instance._async_update_data()
+        await self.settle(instance, (("trigger-one", 1, 1),))
+        for tid, state in (("trigger-two", 1), ("trigger-one", 0)):
+            self.assertTrue(instance.handle_mqtt_message(
+                "hub-expected", "trigger", tid, "sts", {"gls": state}
+            ))
+        for row in instance.data["devices"]["trigger"]:
+            self.assertIs(instance.trigger_lock_state(row), True)
+        self.assertIsNone(instance.gritlock_state)
+        self.assertEqual(instance.gritlock_live_unconfirmed_trigger_count(), 1)
+
+    async def test_signal_does_not_delay_inventory_or_confirm_returning_trigger(self):
+        instance, api = self.offline_shop()
+        rows = api.collections["trigger"]
+        rows.extend(dict(rows[0], id=f"peer-{i}") for i in range(3))
+        await instance._async_update_data()
+        sensors = [
+            entity_tests.BINARY_SENSOR_MODULE.GritHubTriggerLockSensor(instance, "entry", row)
+            for row in rows
+        ]
+        peers = [0, 2, 3, 4]
+        await self.settle(instance, tuple((rows[i]["id"], 1, 1) for i in peers))
+        self.assertFalse(sensors[1].available)
+        for row in rows:
+            row.pop("gritLockState")
+        rows[1]["onlineStatus"] = True
+        with mock.patch.object(instance, "async_set_updated_data") as reset_poll:
+            for _ in range(3):
+                self.assertTrue(instance.handle_mqtt_message(
+                    "hub-expected", "trigger", "trigger-two", "sts", {"rssi": -55}
+                ))
+            reset_poll.assert_not_called()
+        self.assertFalse(sensors[1].available)
+        await instance._async_update_data()
+        self.assertTrue(sensors[1].available)
+        self.assertIsNone(sensors[1].is_on)
+        self.assertIsNone(instance.gritlock_state)
+        for i in peers:
+            self.assertIs(sensors[i].is_on, False)
+        shop = LOCK_MODULE.GritHubSystemLock(instance)
+        shop._last_confirmation = (
+            instance.mqtt_connection_generation, instance.last_gritlock_report_sequence, 0
+        )
+        await self.settle(instance, (("trigger-two", 1, 1),))
+        self.assertEqual(shop.extra_state_attributes["unconfirmed_trigger_count"], 4)
+        self.assertTrue(all(sensor.is_on is False for sensor in sensors))
+        for row in rows:
+            row["gritLockState"] = True
+        await instance._async_update_data()
+        self.assertIs(shop.is_locked, True)
+        self.assertTrue(all(sensor.is_on is False for sensor in sensors))
+        self.assertEqual(api.gritlock_calls, [])
+
     async def test_offline_lock_then_external_cycles(self):
         instance, api = self.offline_shop()
         entity = LOCK_MODULE.GritHubSystemLock(instance)

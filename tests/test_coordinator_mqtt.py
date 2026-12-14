@@ -433,7 +433,7 @@ class CoordinatorMqttTests(unittest.TestCase):
     def test_matching_hub_routes_exact_device_once(self):
         instance = self.coordinator()
         self.assertTrue(self.send(instance))
-        self.assertEqual(len(instance.updated_data), 1)
+        self.assertEqual(instance.listener_updates, 1)
         self.assertTrue(self.mqtt_state(instance)["online"])
 
     def test_wrong_hub_is_rejected(self):
@@ -833,7 +833,7 @@ class CoordinatorMqttTests(unittest.TestCase):
         first_sequence = instance.mqtt_receive_sequence
         self.assertTrue(self.send(instance, payload={"online": True}))
         state = self.mqtt_state(instance)
-        self.assertEqual(len(instance.updated_data), 2)
+        self.assertEqual(instance.listener_updates, 2)
         self.assertGreater(instance.mqtt_receive_sequence, first_sequence)
         self.assertEqual(
             state[coordinator_module._FIELD_OBSERVATIONS_KEY]["online"],
@@ -892,7 +892,7 @@ class CoordinatorMqttTests(unittest.TestCase):
         self.assertTrue(
             self.send(instance, payload={"online": True, "seq": 2})
         )
-        self.assertEqual(len(instance.updated_data), 2)
+        self.assertEqual(instance.listener_updates, 2)
         self.assertEqual(self.mqtt_state(instance)["source_sequence"], 2)
 
     def test_incomparable_update_is_rejected_after_ordered_state(self):
@@ -1356,9 +1356,9 @@ class CoordinatorMqttTests(unittest.TestCase):
         before = instance.listener_updates
         self.send_gritlock(instance, "trigger-0", 0, 1)
         self.send_gritlock(instance, "trigger-1", 0, 1)
-        self.assertEqual(instance.listener_updates, before)
+        self.assertEqual(instance.listener_updates, before + 2)
         self.assertTrue(self.settle_gritlock(instance))
-        self.assertEqual(instance.listener_updates, before + 1)
+        self.assertEqual(instance.listener_updates, before + 3)
 
     def test_inter_frame_quiet_boundary_is_deterministic(self):
         instance = self.gritlock_coordinator(2)
@@ -2859,11 +2859,11 @@ class CoordinatorReconciliationTests(unittest.IsolatedAsyncioTestCase):
                 (("trigger-0", 1, 1), ("trigger-1", 1, 1)),
             )
             self.assertIsNone(instance.gritlock_state)
-            self.assertEqual(instance.listener_updates, before)
+            self.assertEqual(instance.listener_updates, before + 2)
             task = instance._gritlock_settle_task
             await asyncio.wait_for(task, timeout=1)
         self.assertIs(instance.gritlock_state, True)
-        self.assertEqual(instance.listener_updates, before + 1)
+        self.assertEqual(instance.listener_updates, before + 3)
 
     async def test_unload_cancels_burst_and_releases_waiters(self):
         instance = self.gritlock_instance(1)
@@ -3010,7 +3010,7 @@ class CoordinatorReconciliationTests(unittest.IsolatedAsyncioTestCase):
                     instance.rfid_state_generation("device-rfid"),
                     7,
                 )
-                self.assertGreaterEqual(len(instance.updated_data), 1)
+                self.assertGreaterEqual(instance.listener_updates, 1)
 
     async def test_malformed_ordering_does_not_suppress_rfid_invalidation(self):
         api = FakeApi()
