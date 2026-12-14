@@ -140,11 +140,11 @@ refresh. No current displayed value or HTTP success alone confirms a command.
 
 For gates, compact MQTT field `p` is a bounded 0--100 servo reading. The
 cover uses the REST calibration endpoints `gateClosed` and `gateOpen` to
-display the observed travel as a percentage. When the device sends only a
-position, the closer calibrated endpoint determines the state, with ties
+display the observed travel as a percentage. For position-only reports on
+`/sts`, `/tel`, `/mv-d`, `/p` and `/st`, the closer endpoint determines the state, with ties
 treated as closed as on the Hub. An explicit state takes priority.
-Firmware may encode the reading
-as a number or bounded numeric text. Startup `/sts` or `/tel`, plus
+Firmware may encode the reading as a number or bounded numeric text.
+Startup `/sts` or `/tel`, plus
 live `/mv-d`, `/p`, and `/st` observations, enter the same sanitized per-device
 state path. Hub command `/mv` is ignored as state. Gate `/s` currently still
 updates open state through that path when it carries a valid open, state, or

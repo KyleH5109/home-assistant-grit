@@ -113,9 +113,10 @@ separately stated and explicitly authorized manual procedure.
 The Options flow changes only the REST scan interval.
 
 Use **Reconfigure** to change API and MQTT connection settings. Leave the API
-token blank to preserve the stored token. Leave the MQTT password blank to
-preserve it while a username remains configured; clearing the username also
-clears the stored password. The replacement token and MQTT subscription are
+token blank to preserve the stored token. Leave the MQTT password blank only
+when keeping the same username. To change logins, enter both new values.
+Clearing the username does not remove a configured login.
+The replacement token and MQTT subscription are
 validated before mutation. A successful reconfigure updates the existing entry
 and reloads it once, preserving device and entity identity.
 

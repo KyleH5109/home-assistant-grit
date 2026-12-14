@@ -45,6 +45,8 @@ The cover maps each gate's calibrated closed and open positions to 0% and
 100%, including gates whose open value is lower than their closed value.
 Incomplete or identical endpoints leave the percentage unknown. If the Hub
 supplies neither endpoint, the integration retains the original 0–100 scale.
+The percentage clears after a calibration change or a state change without
+a position. A conflicting endpoint is omitted when explicit state disagrees.
 Availability requires a successful REST update, an active MQTT subscription,
 and no explicit offline report. Attributes are restricted to bounded
 allowlisted diagnostics.
@@ -179,7 +181,8 @@ All are diagnostic entities:
   available so broker loss remains visible.
 - **MQTT Online** — uses the device's MQTT online observation. Before the
   first report, it uses the Hub's `onlineStatus` from a successful inventory
-  refresh. This fallback affects only the diagnostic.
+  refresh or the individual detail read for collectors and RFID readers.
+  This fallback affects only the diagnostic.
 - **Presence Occupied** — occupancy-class binary sensor from the Presence
   device's MQTT `/cov` report. Unknown stays unknown until a coverage report
   arrives; an offline device is unavailable. Its two small attributes identify

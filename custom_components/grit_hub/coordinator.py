@@ -86,6 +86,7 @@ _COMMAND_STATE_FIELDS = {
     "airquality": "state",
 }
 _GATE_STARTUP_RESPONSE_TYPES = frozenset({"sts", "tel"})
+_GATE_POSITION_REPORTS = _GATE_STARTUP_RESPONSE_TYPES | {"mv-d", "p", "st"}
 _GRITLOCK_STARTUP_RESPONSE_TYPES = frozenset({"sts", "tel"})
 _RECONCILIATION_CONCURRENCY = 4
 _RECONCILIATION_MAX_TARGETS = 64
@@ -465,6 +466,12 @@ def _preserve_mqtt_state(
                 continue
             state = _sanitize_mqtt_state(candidates[0].get(MQTT_STATE_KEY))
             if state is not None:
+                if device_type == "gate" and any(
+                    refreshed.get(key) != candidates[0].get(key)
+                    for key in ("gateClosed", "gateOpen")
+                ):
+                    # Do not reinterpret a past observation on a new scale.
+                    state.pop("position", None)
                 refreshed[MQTT_STATE_KEY] = state
 
         # Do not re-append devices omitted from a successful REST inventory.
@@ -508,7 +515,10 @@ def _payload_state(
         elif position is not _INVALID:
             closed = device.get("gateClosed") if device else None
             opened = device.get("gateOpen") if device else None
-            if closed is not None and opened is not None and closed != opened:
+            if (
+                root_message_type in _GATE_POSITION_REPORTS
+                and closed is not None and opened is not None and closed != opened
+            ):
                 # Match the Hub's nearest-endpoint inference in either direction.
                 updates["open"] = abs(position - opened) < abs(position - closed)
             elif position >= 75:
@@ -3370,6 +3380,12 @@ class GritHubCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 return False
 
         next_state = dict(previous_state)
+        if (
+            device_type == "gate" and "open" in updates
+            and updates["open"] != previous_state.get("open")
+        ):
+            # A state-only transition supersedes the old servo reading.
+            next_state.pop("position", None)
         next_state.update(updates)
         if not gritlock_startup_accepted:
             self._mqtt_receive_sequence += 1

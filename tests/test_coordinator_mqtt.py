@@ -517,6 +517,8 @@ class CoordinatorMqttTests(unittest.TestCase):
                 for position, expected in ((opened, True), (closed, False)):
                     self.send(instance, message_type="sts", payload={"p": str(position)})
                     self.assertIs(self.mqtt_state(instance).get("open"), expected)
+                self.send(instance, message_type="st", payload={"p": (closed + opened) / 2})
+                self.assertIs(self.mqtt_state(instance)["open"], False)
                 self.send(instance, message_type="st", payload={"p": opened, "open": False})
                 self.assertFalse(self.mqtt_state(instance)["open"])
                 self.send(instance, message_type="mv", payload={"p": opened})

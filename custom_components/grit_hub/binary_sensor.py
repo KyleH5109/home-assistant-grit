@@ -118,6 +118,11 @@ class GritHubDeviceMqttOnlineBinarySensor(GritHubEntity, BinarySensorEntity):
         if online is not None or not self.coordinator.last_update_success:
             return online
         # A device unplugged before setup cannot send its own offline frame.
+        errors = self.coordinator.data.get("errors", {})
+        if self.device_type in errors or f"{self.device_type}_state" in errors:
+            return None
+        if self.device_type == "collector":
+            return self.coordinator.collector_online(self._device_id)
         device = self.current_device_observation
         reported = device.get("onlineStatus") if device else None
         return reported if isinstance(reported, bool) else None

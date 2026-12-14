@@ -436,6 +436,9 @@ def sanitize_device_data(
                 sanitized[field] = text
 
     for field in _DEVICE_BOOLEAN_FIELDS:
+        if field == "onlineStatus" and device_type in {"rfid", "collector"}:
+            # These use individual detail reads for availability.
+            continue
         raw = value.get(field)
         if isinstance(raw, bool):
             sanitized[field] = raw

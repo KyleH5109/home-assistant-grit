@@ -59,9 +59,13 @@ class GritHubGateCover(GritHubEntity, CoverEntity):
     @property
     def current_cover_position(self):
         mqtt_state = self.mqtt_state
-        if "position" in mqtt_state:
-            return _bounded_position(mqtt_state["position"], self.current_device)
-        return None
+        percent = _bounded_position(mqtt_state.get("position"), self.current_device)
+        # An explicit state wins over a conflicting endpoint in the same frame.
+        if (percent == 100 and self.is_closed is True) or (
+            percent == 0 and self.is_closed is False
+        ):
+            return None
+        return percent
 
     @property
     def is_closed(self):

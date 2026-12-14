@@ -397,11 +397,13 @@ class ApiHubTests(unittest.TestCase):
                         "id": "reader-test",
                         "state": state,
                         "lockout": False,
+                        "onlineStatus": False,
                     },
                     device_type="rfid",
                 )
                 self.assertNotIn("state", rfid)
                 self.assertNotIn("lockout", rfid)
+                self.assertNotIn("onlineStatus", rfid)
 
     def test_individual_rfid_get_is_bounded_and_sanitized(self):
         client = self.client()

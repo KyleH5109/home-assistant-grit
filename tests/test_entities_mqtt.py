@@ -1103,6 +1103,8 @@ class EntityMqttTests(unittest.TestCase):
         self.gate[MQTT_STATE_KEY]["position"] = 49
         self.assertEqual(cover.current_cover_position, 0)
         self.gate[MQTT_STATE_KEY]["position"] = 98
+        self.assertIsNone(cover.current_cover_position)
+        self.gate[MQTT_STATE_KEY]["open"] = True
         self.assertEqual(cover.current_cover_position, 100)
         self.gate[MQTT_STATE_KEY]["position"] = True
         self.assertIsNone(cover.current_cover_position)
@@ -1852,6 +1854,18 @@ class EntityMqttTests(unittest.TestCase):
         self.coordinator.last_update_success = True
         self.gate[MQTT_STATE_KEY] = {"online": True}
         self.assertTrue(sensor.is_on)
+
+    def test_collector_diagnostic_uses_the_individual_online_observation(self):
+        self.collector_switch()
+        collector = self.coordinator.data["devices"]["collector"][0]
+        sensor = BINARY_SENSOR_MODULE.GritHubDeviceMqttOnlineBinarySensor(
+            self.coordinator, ENTRY_ID, "collector", collector
+        )
+        self.assertIs(sensor.is_on, True)
+        collector["_grit_collector_online"] = False
+        self.assertIs(sensor.is_on, False)
+        self.coordinator.data["errors"] = {"collector_state": "failed"}
+        self.assertFalse(sensor.available)
 
     def test_per_device_online_binary_sensor(self):
         sensor = BINARY_SENSOR_MODULE.GritHubDeviceMqttOnlineBinarySensor(

@@ -49,7 +49,7 @@
       },
       "reconfigure": {
         "title": "Reconfigure GRIT Hub",
-        "description": "Find the MQTT login on the Hub under Admin > Remote Access > MQTT Connections. Leave the API token or MQTT password blank to keep the stored secret. Clearing the MQTT username also clears its password.",
+        "description": "Find the MQTT login on the Hub under Admin > Remote Access > MQTT Connections. Leave the API token blank to keep it. To change the MQTT username, enter the matching password too.",
         "data": {
           "base_url": "GRIT API base URL",
           "token": "New GRIT API bearer token",
@@ -66,7 +66,7 @@
         },
         "data_description": {
           "token": "Leave blank to retain the stored API token.",
-          "mqtt_password": "Leave blank to retain the stored password when a username remains configured.",
+          "mqtt_password": "Leave blank to keep the stored password if the username is unchanged.",
           "mqtt_verify_tls": "Applied only when MQTT TLS is enabled."
         }
       }

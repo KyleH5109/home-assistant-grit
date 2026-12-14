@@ -105,6 +105,55 @@ class StartupHydrationTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(entity.is_closed)
         self.assertTrue(entity.available)
 
+    async def test_calibration_does_not_expand_command_confirmation_topics(self):
+        instance, _ = self.coordinator({"gate": [
+            {"id": "g", "gateClosed": 50, "gateOpen": 70}
+        ]})
+        instance.set_mqtt_connected(True)
+        for topic in ("s", "mv", "req-tel", "cfg"):
+            with self.subTest(topic=topic):
+                before = instance.mqtt_receive_sequence
+                instance.handle_mqtt_message("hub-expected", "gate", "g", topic, {"p": 70})
+                self.assertFalse(await instance.async_confirm_device_state(
+                    "gate", "g", True, after_sequence=before, timeout=0.01
+                ))
+
+    async def test_gate_percentage_tracks_the_observation_and_calibration(self):
+        instance, api = self.coordinator({"gate": [
+            {"id": "g", "gateClosed": 50, "gateOpen": 70}
+        ]})
+        cover = COVER_MODULE.GritHubGateCover(instance, "gate", instance.data["devices"]["gate"][0])
+        def report(**payload):
+            instance.handle_mqtt_message("hub-expected", "gate", "g", "st", payload)
+        report(p=70)
+        self.assertEqual(cover.current_cover_position, 100)
+        report(open=False)
+        self.assertTrue(cover.is_closed)
+        self.assertIsNone(cover.current_cover_position)
+        report(p=70, open=False)
+        self.assertTrue(cover.is_closed)
+        self.assertIsNone(cover.current_cover_position)
+        report(p=70)
+        api.collections["gate"] = [{"id": "g", "gateClosed": 70, "gateOpen": 50}]
+        instance.data = await instance._async_update_data()
+        self.assertIsNone(cover.current_cover_position)
+        report(p=70)
+        self.assertEqual(cover.current_cover_position, 0)
+
+    async def test_partial_inventory_failure_cannot_supply_offline_diagnostic(self):
+        instance, api = self.coordinator({"trigger": [{"id": "t", "onlineStatus": False}]})
+        sensor = entity_tests.BINARY_SENSOR_MODULE.GritHubDeviceMqttOnlineBinarySensor(
+            instance, "entry", "trigger", instance.data["devices"]["trigger"][0]
+        )
+        self.assertIs(sensor.is_on, False)
+        api.collection_errors.add("trigger")
+        instance.data = await instance._async_update_data()
+        self.assertFalse(sensor.available)
+        api.collection_errors.clear()
+        api.collections["trigger"] = [{"id": "t", "onlineStatus": True}]
+        instance.data = await instance._async_update_data()
+        self.assertTrue(sensor.is_on)
+
     async def test_multiple_gates_partially_hydrate_and_state_is_preserved(self):
         devices = coordinator_tests._device_map()
         devices["gate"] = [{"id": "gate-one"}, {"id": "gate-two"}]
