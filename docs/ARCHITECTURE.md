@@ -143,6 +143,9 @@ cover uses the REST calibration endpoints `gateClosed` and `gateOpen` to
 display the observed travel as a percentage. For position-only reports on
 `/sts`, `/tel`, `/mv-d`, `/p` and `/st`, the closer endpoint determines the state, with ties
 treated as closed as on the Hub. An explicit state takes priority.
+The display inference alone cannot confirm a command. A position-only
+confirmation still requires the original observation (at most 65 for closed,
+at least 75 for open) to agree with the displayed state.
 Firmware may encode the reading as a number or bounded numeric text.
 Startup `/sts` or `/tel`, plus
 live `/mv-d`, `/p`, and `/st` observations, enter the same sanitized per-device

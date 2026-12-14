@@ -480,8 +480,7 @@ def _preserve_mqtt_state(
 
 
 def _payload_state(
-    device_type: str, message_type: str, payload: dict[str, Any],
-    *, device: dict[str, Any] | None = None,
+    device_type: str, message_type: str, payload: dict[str, Any]
 ) -> dict[str, Any] | None:
     """Extract only explicitly allowed fields from one decoded MQTT object."""
     updates: dict[str, Any] = {}
@@ -513,15 +512,7 @@ def _payload_state(
         if open_state is not _INVALID:
             updates["open"] = open_state
         elif position is not _INVALID:
-            closed = device.get("gateClosed") if device else None
-            opened = device.get("gateOpen") if device else None
-            if (
-                root_message_type in _GATE_POSITION_REPORTS
-                and closed is not None and opened is not None and closed != opened
-            ):
-                # Match the Hub's nearest-endpoint inference in either direction.
-                updates["open"] = abs(position - opened) < abs(position - closed)
-            elif position >= 75:
+            if position >= 75:
                 updates["open"] = True
             elif position <= 65:
                 updates["open"] = False
@@ -3073,6 +3064,11 @@ class GritHubCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             previous_devices,
             data["devices"],
         )
+        # A partial refresh may contain both retained and newly read records.
+        data["detail_after"] = {
+            "collector": self._collector_state_request_sequence,
+            "rfid": self._rfid_state_request_sequence,
+        }
         if not await self._async_refresh_collector_states(data["devices"]):
             data["errors"]["collector_state"] = (
                 "Collector state refresh was incomplete"
@@ -3276,9 +3272,8 @@ class GritHubCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 self._wake_mqtt_state_waiters()
             return accepted
 
-        index, device = matches[0]
         updates = _payload_state(
-            device_type, normalized_message_type, payload, device=device
+            device_type, normalized_message_type, payload
         )
         if updates is None:
             if (
@@ -3324,6 +3319,7 @@ class GritHubCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             )
             return False
 
+        index, device = matches[0]
         previous_state = (
             _sanitize_mqtt_state(device.get(MQTT_STATE_KEY)) or {}
         )
@@ -3332,7 +3328,7 @@ class GritHubCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if not isinstance(previous_ordering, dict):
             previous_ordering = {}
 
-        for category in categories:
+        for category in tuple(categories):
             marker = previous_ordering.get(category, {})
             if not isinstance(marker, dict):
                 continue
@@ -3340,31 +3336,19 @@ class GritHubCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             previous_timestamp = marker.get("source_timestamp")
             if (
                 previous_sequence is not None
-                and (
-                    not sequence_present
-                    or source_sequence <= previous_sequence
-                )
-            ):
-                if rfid_event_scheduled or gritlock_startup_accepted:
-                    self._touch_device_mqtt_last_received(
-                        devices=devices,
-                        collection=collection,
-                        device_type=device_type,
-                        matches=matches,
-                        bump_sequence=not gritlock_startup_accepted,
-                    )
-                    return True
-                _LOGGER.debug(
-                    "GRIT MQTT message rejected: update is not newer"
-                )
-                return False
-            if (
+                and (not sequence_present or source_sequence <= previous_sequence)
+            ) or (
                 previous_timestamp is not None
                 and (
                     not timestamp_present
                     or source_timestamp <= previous_timestamp
                 )
             ):
+                if category == "rssi" and len(categories) > 1:
+                    # A compact signal sample must not veto independent state.
+                    updates.pop("rssi")
+                    categories.remove("rssi")
+                    continue
                 if rfid_event_scheduled or gritlock_startup_accepted:
                     self._touch_device_mqtt_last_received(
                         devices=devices,
@@ -3378,6 +3362,19 @@ class GritHubCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     "GRIT MQTT message rejected: update is not newer"
                 )
                 return False
+
+        # Keep the existing command evidence from _payload_state. A calibrated
+        # display inference alone cannot provide a fresh command observation.
+        observed_open = updates.get("open")
+        if (
+            device_type == "gate" and root_message_type in _GATE_POSITION_REPORTS
+            and "position" in updates
+            and _first_valid(payload, ("open", "state"), _strict_bool) is _INVALID
+        ):
+            closed, opened = device.get("gateClosed"), device.get("gateOpen")
+            if closed is not None and opened is not None and closed != opened:
+                position = updates["position"]
+                updates["open"] = abs(position - opened) < abs(position - closed)
 
         next_state = dict(previous_state)
         if (
@@ -3432,6 +3429,8 @@ class GritHubCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         )
         for field in updates:
             next_observations[field] = self._mqtt_receive_sequence
+        if device_type == "gate" and updates.get("open") is not observed_open:
+            next_observations.pop("open", None)
         next_state[_FIELD_OBSERVATIONS_KEY] = next_observations
 
         self._record_startup_hydration(

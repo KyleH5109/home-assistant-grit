@@ -118,6 +118,69 @@ class StartupHydrationTests(unittest.IsolatedAsyncioTestCase):
                     "gate", "g", True, after_sequence=before, timeout=0.01
                 ))
 
+    async def test_mid_travel_display_cannot_confirm_a_gate_command(self):
+        for closed, opened, position, expected in ((36, 96, 67, True), (50, 96, 73, False)):
+            instance, _ = self.coordinator({"gate": [
+                {"id": "g", "gateClosed": closed, "gateOpen": opened}
+            ]})
+            instance.set_mqtt_connected(True)
+            cover = COVER_MODULE.GritHubGateCover(instance, "gate", instance.data["devices"]["gate"][0])
+            instance.handle_mqtt_message("hub-expected", "gate", "g", "st", {"p": position})
+            self.assertEqual(cover.is_closed, not expected)
+            self.assertFalse(await instance.async_confirm_device_state(
+                "gate", "g", expected, after_sequence=0, timeout=0.01
+            ))
+            before = instance.mqtt_receive_sequence
+            instance.handle_mqtt_message("hub-expected", "gate", "g", "st", {"p": position, "open": expected})
+            self.assertTrue(await instance.async_confirm_device_state(
+                "gate", "g", expected, after_sequence=before, timeout=0.1
+            ))
+
+    async def test_incomparable_rssi_keeps_independent_gate_observation(self):
+        from tests import test_mqtt_live as live
+        instance, _ = self.coordinator({"gate": [{"id": "g", "gateClosed": 50, "gateOpen": 96}]})
+        instance.set_mqtt_connected(True)
+        fake = live.FakeClient()
+        harness = live.GritLiveMqttTests()
+        client = harness._new_client(instance.handle_mqtt_message)
+        with harness._paho_patch(live.FakeClientFactory([fake])):
+            self.assertTrue(client.start())
+        self.addCleanup(client.stop)
+        harness._connect_and_acknowledge(fake)
+        def send(topic, data):
+            fake.on_message(fake, None, live.FakeMessage(data, f"grit/hub-expected/gate/g/{topic}"))
+        send("st", b'{"rssi":-71,"seq":10}')
+        before = instance.mqtt_receive_sequence
+        send("tel", b'{"p":96,"r":[85,43,62,78]}')
+        self.assertTrue(await instance.async_confirm_device_state(
+            "gate", "g", True, after_sequence=before, timeout=0.05
+        ))
+        send("st", b'{"rssi":-80,"seq":9}')
+        state = instance.data["devices"]["gate"][0][coordinator_module.MQTT_STATE_KEY]
+        self.assertEqual(state["position"], 96)
+        self.assertEqual(state["rssi"], -71)
+        self.assertEqual(state["_ordering"]["rssi"]["source_sequence"], 10)
+
+    async def test_offline_diagnostics_are_independent_across_detail_errors(self):
+        for kind in ("collector", "rfid"):
+            with self.subTest(kind=kind):
+                rows = [{"id": "one"}, {"id": "two"}]
+                instance, api = self.coordinator({kind: rows})
+                api.collections[kind] = rows
+                sensors = [entity_tests.BINARY_SENSOR_MODULE.GritHubDeviceMqttOnlineBinarySensor(
+                    instance, "entry", kind, row
+                ) for row in rows]
+                instance.data = await instance._async_update_data()
+                self.assertIs(sensors[1].is_on, True)
+                getattr(api, kind + "_detail_errors").add("two")
+                getattr(api, kind + "_details")["one"] = {
+                    "id": "one", "state": False, "onlineStatus": False,
+                    "stateChanging": False, "stateChangingTo": False,
+                }
+                instance.data = await instance._async_update_data()
+                self.assertIs(sensors[0].is_on, False)
+                self.assertIsNone(sensors[1].is_on)
+
     async def test_gate_percentage_tracks_the_observation_and_calibration(self):
         instance, api = self.coordinator({"gate": [
             {"id": "g", "gateClosed": 50, "gateOpen": 70}

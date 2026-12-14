@@ -119,8 +119,17 @@ class GritHubDeviceMqttOnlineBinarySensor(GritHubEntity, BinarySensorEntity):
             return online
         # A device unplugged before setup cannot send its own offline frame.
         errors = self.coordinator.data.get("errors", {})
-        if self.device_type in errors or f"{self.device_type}_state" in errors:
+        if self.device_type in errors:
             return None
+        if f"{self.device_type}_state" in errors:
+            after = self.coordinator.data.get("detail_after", {}).get(self.device_type)
+            generation = (
+                self.coordinator.collector_state_generation(self._device_id)
+                if self.device_type == "collector"
+                else self.coordinator.rfid_state_generation(self._device_id)
+            )
+            if after is None or generation <= after:
+                return None
         if self.device_type == "collector":
             return self.coordinator.collector_online(self._device_id)
         device = self.current_device_observation
