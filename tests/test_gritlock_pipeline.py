@@ -584,6 +584,22 @@ class GritlockPipelineTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(all(sensor.is_on is False for sensor in sensors))
         self.assertEqual(api.gritlock_calls, [])
 
+    async def test_broker_outage_does_not_restore_cached_trigger_or_shop_lock(self):
+        instance, api = self.offline_shop()
+        sensor = entity_tests.BINARY_SENSOR_MODULE.GritHubTriggerLockSensor(
+            instance, "entry", api.collections["trigger"][0]
+        )
+        self.assertIs(sensor.is_on, False)
+        instance.set_mqtt_connected(False)
+        self.assertIsNone(sensor.is_on)
+        await instance._async_update_data()
+        self.assertIsNone(instance.gritlock_state)
+        instance.set_mqtt_connected(True)
+        self.assertIsNone(sensor.is_on)
+        await instance._async_update_data()
+        self.assertIs(sensor.is_on, False)
+        self.assertIs(instance.gritlock_state, True)
+
     async def test_offline_lock_then_external_cycles(self):
         instance, api = self.offline_shop()
         entity = LOCK_MODULE.GritHubSystemLock(instance)

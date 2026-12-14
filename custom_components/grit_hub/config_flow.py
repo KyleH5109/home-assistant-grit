@@ -625,6 +625,39 @@ class GritHubConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 errors["base"] = "mqtt_cannot_connect"
         return self._show_advanced_form(errors)
 
+    async def async_step_reauth(self, entry_data):
+        """Replace only the rejected MQTT login on this entry."""
+        return await self.async_step_reauth_confirm()
+
+    async def async_step_reauth_confirm(self, user_input=None):
+        entry = self._get_reauth_entry()
+        errors = {}
+        if user_input is not None:
+            try:
+                credentials = {
+                    CONF_MQTT_USERNAME: _username(user_input),
+                    CONF_MQTT_PASSWORD: _password(user_input),
+                }
+            except _InputError as err:
+                errors[err.field] = err.code
+            else:
+                if not all(credentials.values()):
+                    errors["base"] = "mqtt_credentials_required"
+                elif await self._async_validate_mqtt({**entry.data, **credentials}):
+                    return self.async_update_reload_and_abort(
+                        entry, data_updates=credentials, reload_even_if_entry_is_unchanged=True
+                    )
+                else:
+                    errors["base"] = "mqtt_cannot_connect"
+        return self.async_show_form(
+            step_id="reauth_confirm",
+            data_schema=vol.Schema({
+                vol.Required(CONF_MQTT_USERNAME): str,
+                vol.Required(CONF_MQTT_PASSWORD): _PASSWORD_SELECTOR,
+            }),
+            errors=errors,
+        )
+
     async def async_step_reconfigure(
         self, user_input: dict[str, Any] | None = None
     ):

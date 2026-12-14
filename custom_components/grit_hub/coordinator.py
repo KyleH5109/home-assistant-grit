@@ -2385,6 +2385,9 @@ class GritHubCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self.cancel_state_reconciliation()
             self._cancel_rfid_event_refreshes()
             self._reset_gritlock_mqtt_state()
+            if self.data:
+                for trigger in self.data.get("devices", {}).get("trigger", []):
+                    trigger.pop("gritLockState", None)
             self._wake_mqtt_state_waiters()
         self.async_update_listeners()
         return True
@@ -3131,6 +3134,7 @@ class GritHubCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._refresh_sequence += 1
         refresh_sequence = self._refresh_sequence
         reports_before_poll = self._mqtt_receive_sequence
+        generation = self._mqtt_connection_generation
         hub_refreshed = False
         triggers_refreshed = False
         previous_data = self.data if isinstance(self.data, dict) else {}
@@ -3218,6 +3222,13 @@ class GritHubCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self._hub_update_sequence = refresh_sequence
         if triggers_refreshed:
             self._gritlock_update_sequence = refresh_sequence
+            # Ignore pre-disconnect reads and avoid restoring a stale lock
+            # from inventory during an outage. Initial setup polls before MQTT.
+            if generation != self._mqtt_connection_generation or (
+                generation and not self._mqtt_connected
+            ):
+                for trigger in data["devices"]["trigger"]:
+                    trigger.pop("gritLockState", None)
             # Only a concrete reading supersedes a report from before the poll.
             participants, usable = self._rest_gritlock_participants(data["devices"])
             readings = {

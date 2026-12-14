@@ -431,6 +431,22 @@ class GritLiveMqttTests(unittest.TestCase):
         self.assertFalse(client.connected)
         self.assertEqual(states, [])
 
+    def test_only_login_connack_requests_reauth(self):
+        fake = FakeClient()
+        rejected = []
+        client = self._new_client(auth_failure_callback=lambda: rejected.append(True))
+        with self._paho_patch(FakeClientFactory([fake])):
+            self.assertTrue(client.start())
+        fake.on_disconnect(fake, None, 5)
+        for code in (1, 2, 3, None, "5", True):
+            fake.on_connect(fake, None, None, code)
+        self.assertEqual(rejected, [])
+        for code in (4, 5):
+            fake.on_connect(fake, None, None, code)
+        client.stop()
+        fake.on_connect(fake, None, None, 5)
+        self.assertEqual(rejected, [True, True])
+
     def test_connection_rejection_reports_not_connected(self) -> None:
         states: list[bool] = []
         fake = FakeClient()

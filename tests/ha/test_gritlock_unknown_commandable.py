@@ -99,8 +99,7 @@ if os.environ.get("GRIT_HUB_HA_SMOKE") == "1":
             self._connection_state_callback(False)
 
 
-    @pytest.mark.asyncio
-    async def test_gritlock_lock_service_calls_hub_while_unknown(hass, hub_server):
+    def _entry(hass, hub_server):
         base_url = str(hub_server.make_url("")).rstrip("/")
         entry = MockConfigEntry(
             domain=DOMAIN,
@@ -120,6 +119,58 @@ if os.environ.get("GRIT_HUB_HA_SMOKE") == "1":
             },
         )
         entry.add_to_hass(hass)
+        return entry
+
+
+    @pytest.mark.parametrize("startup", [True, False])
+    async def test_mqtt_reauth(hass, hub_server, startup, caplog):
+        entry = _entry(hass, hub_server)
+        original = dict(entry.data)
+
+        def reject(client):
+            client._auth_failure_callback()
+            client._connection_state_callback(False)
+            return True
+
+        with (
+            patch("custom_components.grit_hub.mqtt_live.GritLiveMqtt.start",
+                  reject if startup else _mqtt_start_smoke),
+            patch("custom_components.grit_hub.mqtt_live.GritLiveMqtt.stop", _mqtt_stop_smoke),
+        ):
+            await hass.config_entries.async_setup(entry.entry_id)
+            await hass.async_block_till_done()
+            if not startup:
+                client = entry.runtime_data.mqtt
+                client._connection_state_callback(False)
+                await hass.async_block_till_done()
+                assert not hass.config_entries.flow.async_progress_by_handler(DOMAIN)
+                reject(client)
+                reject(client)
+                await hass.async_block_till_done()
+            flow, = hass.config_entries.flow.async_progress_by_handler(DOMAIN)
+            assert flow["step_id"] == "reauth_confirm"
+            login = {CONF_MQTT_USERNAME: "fake-reader", CONF_MQTT_PASSWORD: "fake-replacement"}
+            with (
+                patch("custom_components.grit_hub.config_flow.GritHubConfigFlow._async_validate_mqtt",
+                      side_effect=[False, True]),
+                patch("custom_components.grit_hub.mqtt_live.GritLiveMqtt.start", _mqtt_start_smoke),
+            ):
+                configure = hass.config_entries.flow.async_configure
+                result = await configure(flow["flow_id"], login)
+                assert result["errors"]["base"] == "mqtt_cannot_connect"
+                assert dict(entry.data) == original
+                result = await configure(flow["flow_id"], login)
+                assert result["reason"] == "reauth_successful"
+                await hass.async_block_till_done()
+                assert dict(entry.data) == {**original, **login}
+                assert entry.state is ConfigEntryState.LOADED
+                assert "fake-replacement" not in caplog.text
+                assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+    @pytest.mark.asyncio
+    async def test_gritlock_lock_service_calls_hub_while_unknown(hass, hub_server):
+        entry = _entry(hass, hub_server)
 
         with (
             patch(

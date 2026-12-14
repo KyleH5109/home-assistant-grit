@@ -41,6 +41,14 @@ This means authenticated `/api/hub` returned a valid hub ID but no usable LAN
 address. Enter only the GRIT Hub LAN hostname or IP address. The flow retains the
 hub ID and defaults; it does not scan the network or ask for the ID again.
 
+## Home Assistant asks for a new MQTT login
+
+If the broker rejects the login, open the reauthentication prompt in Home
+Assistant. Enter the username and password from **Admin > Remote Access > MQTT
+Connections** on the Hub. Home Assistant checks the login before updating the
+existing entry. A temporary disconnect clears stale GRITLock readings without
+asking for credentials.
+
 ## `mqtt_cannot_connect`
 
 Check broker reachability, port, listener protocol, username/password, topic hub

@@ -13,6 +13,7 @@ from homeassistant.core import HomeAssistant, ServiceCall
 from homeassistant.exceptions import (
     ConfigEntryError,
     ConfigEntryNotReady,
+    ConfigEntryAuthFailed,
     HomeAssistantError,
     ServiceValidationError,
 )
@@ -102,6 +103,7 @@ class GritHubRuntimeData:
     active: bool = True
     unloading: bool = False
     mqtt_stopped: bool = False
+    login_rejected: bool = False
     ready_future: asyncio.Future[bool] | None = None
     hub_id: str = ""
     presence_frames: dict[str, dict[str, Any]] = field(default_factory=dict)
@@ -443,6 +445,8 @@ async def _raise_mqtt_not_ready(
         runtime,
         unloading=False,
     )
+    if runtime.login_rejected:
+        raise ConfigEntryAuthFailed("MQTT login rejected") from None
     raise ConfigEntryNotReady(_MQTT_NOT_READY_ERROR) from None
 
 
@@ -504,6 +508,14 @@ async def async_setup_entry(
             connected,
         )
 
+    def login_rejected() -> None:
+        if not runtime.active or runtime.unloading:
+            return
+        if runtime.ready_future is not None:
+            runtime.login_rejected = True
+        else:
+            entry.async_start_reauth(hass)
+
     mqtt = GritLiveMqtt(
         settings.host,
         settings.port,
@@ -514,6 +526,7 @@ async def async_setup_entry(
         use_tls=settings.use_tls,
         verify_tls=settings.verify_tls,
         connection_state_callback=mqtt_connection_state_callback,
+        auth_failure_callback=lambda: hass.loop.call_soon_threadsafe(login_rejected),
         expected_hub_id=settings.hub_id,
     )
     runtime = GritHubRuntimeData(

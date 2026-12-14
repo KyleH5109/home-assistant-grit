@@ -47,6 +47,14 @@
           "mqtt_verify_tls": "Verify the broker certificate when TLS is enabled."
         }
       },
+      "reauth_confirm": {
+        "title": "Update GRIT MQTT login",
+        "description": "The broker rejected the login. Enter the credentials from Admin > Remote Access > MQTT Connections on the Hub.",
+        "data": {
+          "mqtt_username": "MQTT username",
+          "mqtt_password": "MQTT password"
+        }
+      },
       "reconfigure": {
         "title": "Reconfigure GRIT Hub",
         "description": "Find the MQTT login on the Hub under Admin > Remote Access > MQTT Connections. Leave the API token blank to keep it. To change the MQTT username, enter the matching password too.",
@@ -90,6 +98,7 @@
       "invalid_mqtt_keepalive": "Enter an MQTT keepalive from 1 to 65535 seconds."
     },
     "abort": {
+      "reauth_successful": "The MQTT login was updated.",
       "already_configured": "This GRIT Hub is already configured.",
       "reconfigure_successful": "The GRIT Hub configuration was updated."
     }

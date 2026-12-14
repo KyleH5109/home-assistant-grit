@@ -187,6 +187,7 @@ class FakeMqtt:
         use_tls: bool,
         verify_tls: bool,
         connection_state_callback: Callable[[bool], None],
+        auth_failure_callback: Callable[[], None],
         expected_hub_id: str | None = None,
     ) -> None:
         hass = _ACTIVE_HASS
@@ -321,6 +322,7 @@ def _install_stubs(package_name: str) -> None:
     core.ServiceCall = object
     exceptions.ConfigEntryError = ConfigEntryError
     exceptions.ConfigEntryNotReady = ConfigEntryNotReady
+    exceptions.ConfigEntryAuthFailed = type("ConfigEntryAuthFailed", (Exception,), {})
     exceptions.HomeAssistantError = HomeAssistantError
     exceptions.ServiceValidationError = ServiceValidationError
     homeassistant.config_entries = config_entries

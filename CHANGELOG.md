@@ -3,6 +3,12 @@
 All notable project changes are recorded here. This project uses semantic
 versioning for public releases.
 
+## 0.3.7 — 2026-12-14
+
+- Show AM or PM when the Hub supplies it. Keep 24-hour schedules in 24-hour format.
+- Keep inventory refreshes on schedule while MQTT messages arrive. Preserve valid Trigger lock readings across partial updates and clear old confirmation counts when new lock reports arrive.
+- Prompt for MQTT credentials when the broker rejects the login. Clear stale GRITLock readings during a disconnect without prompting for temporary outages.
+
 ## 0.3.6 — 2026-12-14
 
 - Limited manual gate open and close commands in Home Assistant to five seconds total for the Hub request and gate confirmation. Later gate reports still update the displayed state.
