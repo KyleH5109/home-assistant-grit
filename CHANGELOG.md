@@ -3,6 +3,10 @@
 All notable project changes are recorded here. This project uses semantic
 versioning for public releases.
 
+## 0.3.6 — 2026-12-14
+
+- Limited manual gate open and close commands in Home Assistant to five seconds total for the Hub request and gate confirmation. Later gate reports still update the displayed state.
+
 ## 0.3.5 — 2026-12-14
 
 - Exclude explicitly offline GRITLock Triggers from shop confirmation and live updates.
