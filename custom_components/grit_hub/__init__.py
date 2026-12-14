@@ -48,7 +48,7 @@ from .const import (
     VERIFIED_HUB_VERSION_LABEL,
 )
 from .coordinator import GritHubCoordinator
-from .hub import hub_version_is_verified, hub_version_label
+from .hub import hub_version_is_verified, hub_version_label, parse_hub_software_version
 from .mqtt_live import GritLiveMqtt
 
 _LOGGER = logging.getLogger(__name__)
@@ -252,12 +252,15 @@ def _async_update_repair_issues(
     hub_data: dict[str, Any] | None,
 ) -> None:
     """Create or clear non-fatal repair issues for this config entry."""
-    if uses_legacy_credential:
+    # Released Hub builds through 1.1.1212 only show the shared reader.
+    # Later/unknown builds may offer a replacement, but HA cannot issue it.
+    version = parse_hub_software_version(hub_version_label(hub_data))
+    if uses_legacy_credential and (version is None or version > (1, 1, 1212)):
         ir.async_create_issue(
             hass,
             DOMAIN,
             f"{ISSUE_LEGACY_MQTT_CREDENTIAL}_{entry.entry_id}",
-            is_fixable=True,
+            is_fixable=False,
             severity=ir.IssueSeverity.WARNING,
             translation_key=ISSUE_LEGACY_MQTT_CREDENTIAL,
             data={"entry_id": entry.entry_id},

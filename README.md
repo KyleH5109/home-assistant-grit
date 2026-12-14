@@ -18,7 +18,7 @@ Before you start, have Home Assistant `2026.3.0` or newer, your GRIT API URL and
 2. Add `https://github.com/gritautomationinc/home-assistant-grit` as an **Integration**.
 3. Install **GRIT Hub** and restart Home Assistant.
 4. Go to **Settings > Devices & services > Add integration** and select **GRIT Hub**.
-5. Enter your GRIT API URL, raw bearer token, and the Hub's per-hub read-only MQTT credentials when prompted.
+5. Enter your GRIT API URL and raw bearer token. For MQTT, copy the read-only login from **Admin > Remote Access > MQTT Connections** on the Hub. Use the Hub-specific login when available.
 
 See the [installation guide](docs/INSTALLATION.md) for manual installation, configuration, verification, and removal.
 

@@ -26,7 +26,7 @@
       },
       "advanced": {
         "title": "MQTT settings",
-        "description": "Enter the MQTT broker settings and the Hub's per-hub read-only MQTT username and password. Setup does not use a built-in shared password.",
+        "description": "On your GRIT Hub, open Admin > Remote Access > MQTT Connections. Copy the read-only login shown there. Older Hubs may only offer a shared login. You do not need to create a broker account.",
         "data": {
           "scan_interval": "REST scan interval (seconds)",
           "mqtt_host": "MQTT broker hostname",
@@ -41,15 +41,15 @@
         "data_description": {
           "mqtt_host": "Hostname or address of an existing MQTT broker.",
           "mqtt_hub_id": "Hub identifier used in GRIT MQTT topics.",
-          "mqtt_username": "Copy the Hub's per-hub read-only MQTT username.",
-          "mqtt_password": "Copy the Hub's per-hub read-only MQTT password. A password requires a username.",
+          "mqtt_username": "Copy the username from Admin > Remote Access > MQTT Connections on the Hub.",
+          "mqtt_password": "Copy the matching password from MQTT Connections.",
           "mqtt_use_tls": "Enable encryption for the MQTT connection.",
           "mqtt_verify_tls": "Verify the broker certificate when TLS is enabled."
         }
       },
       "reconfigure": {
         "title": "Reconfigure GRIT Hub",
-        "description": "Update connection settings. Leave the API token or MQTT password blank to keep the stored secret. Clearing the MQTT username also clears its password. Enter the Hub's per-hub read-only MQTT credential when replacing a legacy shared default.",
+        "description": "Find the MQTT login on the Hub under Admin > Remote Access > MQTT Connections. Leave the API token or MQTT password blank to keep the stored secret. Clearing the MQTT username also clears its password.",
         "data": {
           "base_url": "GRIT API base URL",
           "token": "New GRIT API bearer token",
@@ -84,7 +84,7 @@
       "invalid_mqtt_hub_id": "Enter a valid MQTT topic hub ID.",
       "invalid_mqtt_username": "Enter a valid MQTT username.",
       "invalid_mqtt_password": "Enter a valid MQTT password.",
-      "mqtt_credentials_required": "Enter the Hub's per-hub MQTT username and password.",
+      "mqtt_credentials_required": "Enter the username and password from Admin > Remote Access > MQTT Connections on the Hub.",
       "mqtt_password_requires_username": "An MQTT password requires an MQTT username.",
       "invalid_mqtt_tls": "Select valid MQTT TLS settings.",
       "invalid_mqtt_keepalive": "Enter an MQTT keepalive from 1 to 65535 seconds."
@@ -106,8 +106,8 @@
   },
   "issues": {
     "legacy_mqtt_credential": {
-      "title": "Replace the legacy shared MQTT credential",
-      "description": "This GRIT Hub entry is still using the pre-0.2.0 shared read-only MQTT credential. Reconfigure the integration and enter the Hub's per-hub read-only MQTT username and password."
+      "title": "GRIT Hub uses a shared MQTT login",
+      "description": "On the Hub, open Admin > Remote Access > MQTT Connections. If a Hub-specific login is available, select Reconfigure on the existing GRIT Hub entry in Home Assistant and enter both new values. If only the shared login is listed, keep your current settings until a Hub update offers a replacement."
     },
     "hub_version_unverified": {
       "title": "Hub version not verified with this integration",
