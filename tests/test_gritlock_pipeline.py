@@ -499,6 +499,22 @@ class GritlockPipelineTests(unittest.IsolatedAsyncioTestCase):
         instance._maybe_seed_gritlock_state_from_rest(devices=devices)
         return instance, api
 
+    async def test_returning_status_fills_only_missing_reading_during_live_burst(self):
+        instance, api = self.offline_shop()
+        returning = api.collections["trigger"][1]
+        returning["onlineStatus"] = True
+        returning.pop("gritLockState")
+        await instance._async_update_data()
+        await self.settle(instance, (("trigger-one", 1, 1),))
+        for tid, state in (("trigger-two", 1), ("trigger-one", 0)):
+            self.assertTrue(instance.handle_mqtt_message(
+                "hub-expected", "trigger", tid, "sts", {"gls": state}
+            ))
+        for row in instance.data["devices"]["trigger"]:
+            self.assertIs(instance.trigger_lock_state(row), True)
+        self.assertIsNone(instance.gritlock_state)
+        self.assertEqual(instance.gritlock_live_unconfirmed_trigger_count(), 1)
+
     async def test_signal_does_not_delay_inventory_or_confirm_returning_trigger(self):
         instance, api = self.offline_shop()
         rows = api.collections["trigger"]

@@ -2988,25 +2988,29 @@ class GritHubCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if locked is _INVALID:
             return False
 
-        self._gritlock_status_snapshot[trigger_id] = _GritlockObservation(
+        status = _GritlockObservation(
             explicitly_participating=explicitly_participating,
             locked=locked,
             receive_sequence=receive_sequence,
             received_monotonic=received_monotonic,
         )
 
-        # Status frames are used to hydrate unknown state (e.g. startup timeout /
-        # reconnect). Once we have a higher-authority state from a live burst
-        # (or a command confirmation), do not allow a later status frame to
-        # overwrite it.
+        # A returning Trigger can fill its own missing reading while peers
+        # are settling. Never count status toward live command confirmation.
+        if self._gritlock_live_burst is not None:
+            self._trigger_lock_reports.setdefault(trigger_id, status)
+            return True
+
+        self._gritlock_status_snapshot[trigger_id] = status
         if (
             self._gritlock_state_observation is not None
             and self._gritlock_state_observation.source
             == _GRITLOCK_SOURCE_LIVE
         ):
+            self._trigger_lock_reports.setdefault(trigger_id, status)
             return True
 
-        self._trigger_lock_reports[trigger_id] = self._gritlock_status_snapshot[trigger_id]
+        self._trigger_lock_reports[trigger_id] = status
         rest_participants, rest_usable = self._rest_gritlock_participants(
             reporters=frozenset(self._gritlock_status_snapshot)
         )
@@ -3420,7 +3424,6 @@ class GritHubCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 gritlock_status_frame
                 and "gls" in payload
                 and self._mqtt_connected
-                and self._gritlock_live_burst is None
                 and not gritlock_startup_accepted
                 and self._gritlock_startup_snapshot is None
             ):
@@ -3538,7 +3541,6 @@ class GritHubCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             gritlock_status_frame
             and "gls" in payload
             and self._mqtt_connected
-            and self._gritlock_live_burst is None
             and not gritlock_startup_accepted
             and self._gritlock_startup_snapshot is None
         ):
