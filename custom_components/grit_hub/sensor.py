@@ -147,7 +147,8 @@ class GritHubAutomaticLockTimeSensor(GritHubEntity, SensorEntity):
             return None
         for fmt in ("%H:%M:%S", "%H:%M", "%I:%M %p"):
             try:
-                return datetime.strptime(value, fmt).strftime("%H:%M")
+                parsed = datetime.strptime(value, fmt)
+                return value if fmt == "%I:%M %p" else parsed.strftime("%H:%M")
             except ValueError:
                 continue
         return None
