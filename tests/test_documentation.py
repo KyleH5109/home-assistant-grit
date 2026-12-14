@@ -436,7 +436,7 @@ class DocumentationTests(unittest.TestCase):
             "Every valid observation restarts one 250 ms quiet", architecture
         )
         self.assertIn(
-            "(`gritLockEnabled=true`), only those triggers participate, and a burst settles",
+            "(`gritLockEnabled=true`), explicitly offline Triggers are excluded.",
             " ".join(architecture.split()),
         )
         self.assertIn(

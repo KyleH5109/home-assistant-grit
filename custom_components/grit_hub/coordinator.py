@@ -1686,6 +1686,8 @@ class GritHubCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     def _rest_gritlock_participants(
         self,
         devices: Any | None = None,
+        *,
+        reporters: frozenset[str] = frozenset(),
     ) -> tuple[frozenset[str], bool]:
         """Return bounded participants and whether REST metadata is usable."""
         if devices is None:
@@ -1737,7 +1739,12 @@ class GritHubCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # bounded startup fallback instead of remaining Unknown.
         # A known enabled fleet with nobody online is distinct from missing
         # metadata. Never fall back to an unrelated reporter in that case.
-        return frozenset(unique) - offline, bool(unique) and complete
+        participants = frozenset(unique) - offline
+        if participants:
+            # A returning enabled Trigger can report before the next Hub poll.
+            # Include its fresh evidence so a conflict cannot look unanimous.
+            participants |= reporters.intersection(offline)
+        return participants, bool(unique) and complete
 
     def _cancel_gritlock_settle_task(self) -> None:
         """Cancel the one bounded live-burst settlement task."""
@@ -1823,7 +1830,9 @@ class GritHubCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             for trigger_id, observation in burst.observations.items()
             if observation.explicitly_participating
         )
-        rest_participants, rest_usable = self._rest_gritlock_participants()
+        rest_participants, rest_usable = self._rest_gritlock_participants(
+            reporters=frozenset(burst.observations)
+        )
         if rest_usable:
             if not rest_participants:
                 return None, frozenset(), False
@@ -2162,12 +2171,13 @@ class GritHubCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         ):
             return False
 
-        if snapshot.rest_participants_usable and not snapshot.rest_participants:
+        current, usable = self._rest_gritlock_participants(
+            reporters=frozenset(snapshot.observations)
+        )
+        if usable and not current:
             return False
-        if snapshot.rest_participants_usable and (
-            snapshot.rest_participants.issubset(snapshot.observations)
-        ):
-            participants = snapshot.rest_participants
+        if usable and current.issubset(snapshot.observations):
+            participants = current
         elif snapshot.fallback_usable:
             participants = frozenset(snapshot.observations)
         else:
@@ -2947,9 +2957,13 @@ class GritHubCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         ):
             return True
 
-        rest_participants, rest_usable = self._rest_gritlock_participants()
+        rest_participants, rest_usable = self._rest_gritlock_participants(
+            reporters=frozenset(self._gritlock_status_snapshot)
+        )
         if rest_usable:
-            if not rest_participants or not rest_participants.issubset(self._gritlock_status_snapshot):
+            if not rest_participants or not rest_participants.issubset(
+                self._gritlock_status_snapshot
+            ):
                 return True
             participants = frozenset(rest_participants)
         else:
@@ -3153,8 +3167,12 @@ class GritHubCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 tid: report for tid, report in self._trigger_lock_reports.items()
                 if report.receive_sequence > reports_before_poll and tid in participants
             }
+            if usable:
+                for tid in self._gritlock_status_snapshot.keys() - participants:
+                    del self._gritlock_status_snapshot[tid]
             if usable and (
-                not participants or not participants.issubset(self.gritlock_participating_trigger_ids)
+                not participants
+                or not participants.issubset(self.gritlock_participating_trigger_ids)
             ):
                 self._gritlock_state_observation = None
             # Seed only from a successful trigger inventory read.

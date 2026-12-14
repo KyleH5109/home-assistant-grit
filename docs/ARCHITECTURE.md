@@ -175,7 +175,10 @@ burst. The latest valid strict `gle` and `gls` observation per trigger replaces
 only that trigger.
 
 If REST inventory provides a usable participating trigger set
-(`gritLockEnabled=true`), only those triggers participate, and a burst settles
+(`gritLockEnabled=true`), explicitly offline Triggers are excluded. If the
+set is entirely offline, no command can be confirmed. Otherwise a returning
+enabled Trigger reporting in the same burst joins the consensus even before
+the next poll. Missing connectivity does not exclude a Trigger. A burst settles
 only when every REST-participating trigger has provided a fresh valid `gls`.
 Otherwise, if one or more fresh observations have `gle=1`, exactly that fresh
 subset participates. Otherwise (all fresh observations have `gle=0` or omit

@@ -528,6 +528,12 @@ class GritlockPipelineTests(unittest.IsolatedAsyncioTestCase):
         await self.settle(instance, (("trigger-two", 1, 1),))
         self.assertIs(instance.gritlock_state, True)
 
+    async def test_fresh_conflict_from_returning_trigger_prevents_confirmation(self):
+        instance, api = self.offline_shop()
+        await self.settle(instance, (("trigger-one", 1, 1), ("trigger-two", 1, 0)))
+        self.assertIsNone(instance.gritlock_state)
+        self.assertEqual(instance.gritlock_evidence_source, "disagreement")
+
     async def test_all_offline_cannot_confirm_or_seed(self):
         instance, api = self.offline_shop()
         api.collections["trigger"][0]["onlineStatus"] = False
