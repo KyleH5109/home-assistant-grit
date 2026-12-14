@@ -612,6 +612,30 @@ class GritlockPipelineTests(unittest.IsolatedAsyncioTestCase):
         await instance._gritlock_settle_task
         self.assertEqual(instance.gritlock_evidence_source, "disagreement")
 
+    async def test_departed_status_cannot_confirm_display_on_rejoin(self):
+        for removed in (False, True):
+            instance, api = self.offline_shop()
+            instance._clear_gritlock_startup_snapshot()
+            instance.data["devices"]["trigger"][1]["onlineStatus"] = True
+            second = api.collections["trigger"][1]
+            second["onlineStatus"] = True
+            instance.handle_mqtt_message(
+                "hub-expected", "trigger", "trigger-two", "sts", {"gls": 1}
+            )
+            if removed:
+                api.collections["trigger"].pop()
+            else:
+                second["gritLockEnabled"] = False
+            await instance._async_update_data()
+            if removed:
+                api.collections["trigger"].append(second)
+            second["gritLockEnabled"] = True
+            await instance._async_update_data()
+            instance.handle_mqtt_message(
+                "hub-expected", "trigger", "trigger-one", "sts", {"gls": 1}
+            )
+            self.assertIsNone(instance.gritlock_state)
+
     async def test_return_after_full_consensus_requires_new_evidence(self):
         instance, api = self.offline_shop()
         instance.data["devices"]["trigger"][1]["onlineStatus"] = True

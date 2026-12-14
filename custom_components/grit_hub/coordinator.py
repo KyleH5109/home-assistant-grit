@@ -1769,9 +1769,6 @@ class GritHubCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 self._gritlock_live_burst = (
                     replace(burst, observations=remaining) if remaining else None
                 )
-        for tid in self._gritlock_status_snapshot.keys() & offline:
-            if self._gritlock_status_snapshot[tid].receive_sequence <= before_poll:
-                del self._gritlock_status_snapshot[tid]
         startup = self._gritlock_startup_snapshot
         if startup is not None:
             for tid in startup.observations.keys() & offline:
@@ -3212,6 +3209,9 @@ class GritHubCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             }
             if usable:
                 self._expire_offline_reports(data["devices"]["trigger"], reports_before_poll)
+                for tid in self._gritlock_status_snapshot.keys() - participants:
+                    if self._gritlock_status_snapshot[tid].receive_sequence <= reports_before_poll:
+                        del self._gritlock_status_snapshot[tid]
                 # A previously unanimous observation may include a Trigger
                 # that went offline and has now rejoined with a different state.
                 prior, known = self._rest_gritlock_participants(previous_devices)
