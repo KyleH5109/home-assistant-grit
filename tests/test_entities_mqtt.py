@@ -387,6 +387,7 @@ class FakeCoordinator:
         self.hub_update_sequence = 1
         self.gritlock_update_sequence = 1
         self.mqtt_receive_sequence = 0
+        self.last_gritlock_report_sequence = 0
         self.mqtt_connection_generation = 1
         self.confirmation_hook: (
             Callable[[str, str, bool], bool] | None

@@ -41,7 +41,7 @@ class GritHubSystemLock(GritHubEntity, LockEntity):
     _attr_name = "GRITLock"
     _attr_unique_id = "grit_hub_system_gritlock"
     _attr_icon = "mdi:shield-lock"
-    _last_unconfirmed_trigger_count: int | None = None
+    _last_confirmation: tuple[int, int, int] | None = None
 
     @property
     def available(self) -> bool:
@@ -61,9 +61,16 @@ class GritHubSystemLock(GritHubEntity, LockEntity):
         source = getattr(self.coordinator, "gritlock_evidence_source", None)
         if isinstance(source, str) and source and len(source) <= 64:
             attributes["evidence_source"] = source
-        count = self.coordinator.gritlock_live_unconfirmed_trigger_count()
-        if count is None:
-            count = self._last_unconfirmed_trigger_count
+        # A timed-out command can have fewer fresh replies than the open
+        # burst. Retire its result on the next gl-d or connection change.
+        result = self._last_confirmation
+        if result is not None and result[:2] == (
+            self.coordinator.mqtt_connection_generation,
+            self.coordinator.last_gritlock_report_sequence,
+        ):
+            count = result[2]
+        else:
+            count = self.coordinator.gritlock_live_unconfirmed_trigger_count()
         if isinstance(count, int) and 0 <= count <= 64:
             attributes["unconfirmed_trigger_count"] = count
         return attributes
@@ -99,15 +106,16 @@ class GritHubSystemLock(GritHubEntity, LockEntity):
             raise HomeAssistantError(
                 "GRITLock state could not be confirmed"
             ) from err
-        if confirmed:
-            self._last_unconfirmed_trigger_count = 0
-            return
-        missing = self.coordinator.gritlock_unconfirmed_trigger_count(
+        missing = 0 if confirmed else self.coordinator.gritlock_unconfirmed_trigger_count(
             after_connection_generation=connection_generation,
             after_receive_sequence=confirmation_boundary,
         )
         if isinstance(missing, int):
-            self._last_unconfirmed_trigger_count = missing
+            self._last_confirmation = (
+                connection_generation, self.coordinator.last_gritlock_report_sequence, missing
+            )
+        if confirmed:
+            return
         if missing:
             raise HomeAssistantError(
                 f"GRITLock state could not be confirmed "

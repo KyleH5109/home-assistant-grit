@@ -623,6 +623,7 @@ class GritHubCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._mqtt_connected = False
         self._mqtt_connection_generation = 0
         self._mqtt_receive_sequence = 0
+        self._last_gritlock_report_sequence = 0
         self._refresh_sequence = 0
         self._hub_update_sequence = 0
         self._gritlock_update_sequence = 0
@@ -2872,6 +2873,11 @@ class GritHubCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         }
         return len(set(participants) - observed)
 
+    @property
+    def last_gritlock_report_sequence(self) -> int:
+        """Latest accepted gl-d, independent of unrelated telemetry."""
+        return self._last_gritlock_report_sequence
+
     def gritlock_live_unconfirmed_trigger_count(self) -> int | None:
         """Best-effort missing REST participants in the active live burst."""
         participants, usable = self._rest_gritlock_participants()
@@ -2953,6 +2959,7 @@ class GritHubCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
         self._clear_gritlock_startup_snapshot()
         self._mqtt_receive_sequence += 1
+        self._last_gritlock_report_sequence = self._mqtt_receive_sequence
         burst.observations[trigger_id] = _GritlockObservation(
             explicitly_participating=explicitly_participating,
             locked=locked,
@@ -2968,6 +2975,7 @@ class GritHubCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     def _apply_gritlock_status_observation(
         self,
         trigger_id: str,
+        device: dict[str, Any],
         payload: dict[str, Any],
         *,
         receive_sequence: int,
@@ -2997,19 +3005,15 @@ class GritHubCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
         # A returning Trigger can fill its own missing reading while peers
         # are settling. Never count status toward live command confirmation.
-        if self._gritlock_live_burst is not None:
-            self._trigger_lock_reports.setdefault(trigger_id, status)
+        if (
+            self._gritlock_live_burst is not None
+            or self.gritlock_evidence_source == _GRITLOCK_SOURCE_LIVE
+        ):
+            if self.trigger_lock_state(device) is None:
+                self._trigger_lock_reports[trigger_id] = status
             return True
 
         self._gritlock_status_snapshot[trigger_id] = status
-        if (
-            self._gritlock_state_observation is not None
-            and self._gritlock_state_observation.source
-            == _GRITLOCK_SOURCE_LIVE
-        ):
-            self._trigger_lock_reports.setdefault(trigger_id, status)
-            return True
-
         self._trigger_lock_reports[trigger_id] = status
         rest_participants, rest_usable = self._rest_gritlock_participants(
             reporters=frozenset(self._gritlock_status_snapshot)
@@ -3432,6 +3436,7 @@ class GritHubCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 received_monotonic = time.monotonic()
                 accepted = self._apply_gritlock_status_observation(
                     normalized_device_id,
+                    matches[0][1],
                     payload,
                     receive_sequence=receive_sequence,
                     received_monotonic=received_monotonic,
@@ -3547,6 +3552,7 @@ class GritHubCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             received_monotonic = time.monotonic()
             accepted = self._apply_gritlock_status_observation(
                 normalized_device_id,
+                device,
                 payload,
                 receive_sequence=self._mqtt_receive_sequence,
                 received_monotonic=received_monotonic,
