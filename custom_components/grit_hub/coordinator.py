@@ -23,6 +23,7 @@ from .const import (
 _LOGGER = logging.getLogger(__name__)
 MQTT_STATE_KEY = "_grit_mqtt"
 RFID_ENABLED_KEY = "_grit_rfid_enabled"
+RFID_ONLINE_KEY = "_grit_rfid_online"
 RFID_STATE_GENERATION_KEY = "_grit_rfid_state_generation"
 COLLECTOR_STATE_KEY = "_grit_collector_state"
 COLLECTOR_STATE_CHANGING_KEY = "_grit_collector_state_changing"
@@ -46,7 +47,9 @@ _MAX_IDENTIFIER_LENGTH = 128
 _MAX_MESSAGE_TYPE_LENGTH = 128
 _MAX_FIRMWARE_LENGTH = 128
 _MAX_SOURCE_SEQUENCE = (1 << 63) - 1
-_ORDERING_CATEGORIES = ("gate", "state", "online", "rssi", "firmware", "measurement")
+_ORDERING_CATEGORIES = (
+    "gate", "state", "online", "rssi", "direct_rssi", "firmware", "measurement"
+)
 _MEASUREMENT_LIMITS = {
     "density01": (0, 1_000_000),
     "density25": (0, 1_000_000),
@@ -581,7 +584,7 @@ def _payload_state(
         updates["online"] = online
 
     rssi = _first_valid(
-        payload, ("rssi",), lambda value: _bounded_number(value, -200, 0)
+        payload, ("rssi", "compact_rssi"), lambda value: _bounded_number(value, -200, 0)
     )
     if rssi is not _INVALID:
         updates["rssi"] = rssi
@@ -841,6 +844,7 @@ class GritHubCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             ):
                 continue
             device[RFID_ENABLED_KEY] = enabled
+            device[RFID_ONLINE_KEY] = prior.get(RFID_ONLINE_KEY)
             device[RFID_STATE_GENERATION_KEY] = prior_generation
 
     @staticmethod
@@ -886,6 +890,10 @@ class GritHubCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             if field in detail:
                 merged[field] = detail[field]
         merged[RFID_ENABLED_KEY] = enabled
+        # The lock uses onlineStatus separately. Tie only the diagnostic to
+        # this generation, even when the latest detail omits connectivity.
+        online = detail.get("onlineStatus")
+        merged[RFID_ONLINE_KEY] = online if isinstance(online, bool) else None
         merged[RFID_STATE_GENERATION_KEY] = request_generation
         collection[index] = merged
         return True
@@ -3324,6 +3332,10 @@ class GritHubCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             _sanitize_mqtt_state(device.get(MQTT_STATE_KEY)) or {}
         )
         categories = {_FIELD_CATEGORIES[field] for field in updates}
+        # Direct readings still order the entire frame against earlier direct
+        # readings. Compact telemetry only contributes to signal ordering.
+        if "rssi" in categories and "rssi" in payload:
+            categories.add("direct_rssi")
         previous_ordering = previous_state.get("_ordering", {})
         if not isinstance(previous_ordering, dict):
             previous_ordering = {}
@@ -3345,7 +3357,7 @@ class GritHubCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 )
             ):
                 if category == "rssi" and len(categories) > 1:
-                    # A compact signal sample must not veto independent state.
+                    # Keep the newer signal without rejecting independent state.
                     updates.pop("rssi")
                     categories.remove("rssi")
                     continue
@@ -3428,9 +3440,12 @@ class GritHubCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             else {}
         )
         for field in updates:
+            if field == "open" and updates[field] is not observed_open:
+                # Display-only reports cannot advance the confirmation boundary.
+                if updates[field] is not previous_state.get(field):
+                    next_observations.pop(field, None)
+                continue
             next_observations[field] = self._mqtt_receive_sequence
-        if device_type == "gate" and updates.get("open") is not observed_open:
-            next_observations.pop("open", None)
         next_state[_FIELD_OBSERVATIONS_KEY] = next_observations
 
         self._record_startup_hydration(

@@ -6,6 +6,7 @@ from homeassistant.const import EntityCategory
 
 from .api import obj_id
 from .const import DEVICE_TYPES, DOMAIN
+from .coordinator import RFID_ONLINE_KEY
 from .entity import GritHubEntity
 
 
@@ -133,7 +134,8 @@ class GritHubDeviceMqttOnlineBinarySensor(GritHubEntity, BinarySensorEntity):
         if self.device_type == "collector":
             return self.coordinator.collector_online(self._device_id)
         device = self.current_device_observation
-        reported = device.get("onlineStatus") if device else None
+        key = RFID_ONLINE_KEY if self.device_type == "rfid" else "onlineStatus"
+        reported = device.get(key) if device else None
         return reported if isinstance(reported, bool) else None
 
 

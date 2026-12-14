@@ -136,6 +136,42 @@ class StartupHydrationTests(unittest.IsolatedAsyncioTestCase):
                 "gate", "g", expected, after_sequence=before, timeout=0.1
             ))
 
+    async def test_display_only_report_preserves_matching_explicit_evidence(self):
+        for explicit, position, opposite in ((True, 74, 70), (False, 70, 74)):
+            with self.subTest(explicit=explicit):
+                instance, _ = self.coordinator({"gate": [
+                    {"id": "g", "gateClosed": 50, "gateOpen": 96}
+                ]})
+                instance.set_mqtt_connected(True)
+                instance.handle_mqtt_message("hub-expected", "gate", "g", "mv-d", {"open": explicit})
+                boundary = instance.mqtt_receive_sequence
+                instance.handle_mqtt_message("hub-expected", "gate", "g", "st", {"p": position})
+                self.assertTrue(await instance.async_confirm_device_state(
+                    "gate", "g", explicit, after_sequence=0, timeout=0.05
+                ))
+                self.assertFalse(await instance.async_confirm_device_state(
+                    "gate", "g", explicit, after_sequence=boundary, timeout=0.01
+                ))
+                instance.handle_mqtt_message("hub-expected", "gate", "g", "st", {"p": opposite})
+                self.assertFalse(await instance.async_confirm_device_state(
+                    "gate", "g", not explicit, after_sequence=0, timeout=0.01
+                ))
+
+    async def test_direct_rssi_still_rejects_out_of_order_gate_messages(self):
+        for topic, observation in (("st", {"p": 96}), ("tel", {"p": 96}), ("s", {"s": 1})):
+            with self.subTest(topic=topic):
+                instance, _ = self.coordinator({"gate": [{"id": "g", "gateClosed": 50, "gateOpen": 96}]})
+                instance.set_mqtt_connected(True)
+                instance.handle_mqtt_message("hub-expected", "gate", "g", "st", {"rssi": -71, "seq": 10})
+                boundary = instance.mqtt_receive_sequence
+                instance.handle_mqtt_message("hub-expected", "gate", "g", topic, {
+                    **observation, "rssi": -80, "seq": 9,
+                })
+                self.assertFalse(await instance.async_confirm_device_state(
+                    "gate", "g", True, after_sequence=boundary, timeout=0.01
+                ))
+                self.assertEqual(instance.mqtt_receive_sequence, boundary)
+
     async def test_incomparable_rssi_keeps_independent_gate_observation(self):
         from tests import test_mqtt_live as live
         instance, _ = self.coordinator({"gate": [{"id": "g", "gateClosed": 50, "gateOpen": 96}]})
@@ -160,6 +196,18 @@ class StartupHydrationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(state["position"], 96)
         self.assertEqual(state["rssi"], -71)
         self.assertEqual(state["_ordering"]["rssi"]["source_sequence"], 10)
+        # A newer compact sample must not make the next direct message
+        # ineligible when it is newer than the previous direct sample.
+        send("tel", b'{"r":[85,43,62,78],"seq":14}')
+        send("st", b'{"p":50,"rssi":-70,"seq":12}')
+        send("st", b'{"open":true,"rssi":-80,"seq":11}')
+        send("st", b'{"online":true,"rssi":-80,"seq":11}')
+        state = instance.data["devices"]["gate"][0][coordinator_module.MQTT_STATE_KEY]
+        self.assertEqual(state["position"], 50)
+        self.assertIs(state["open"], False)
+        self.assertNotIn("online", state)
+        self.assertEqual(state["rssi"], -62)
+        self.assertEqual(state["_ordering"]["rssi"]["source_sequence"], 14)
 
     async def test_offline_diagnostics_are_independent_across_detail_errors(self):
         for kind in ("collector", "rfid"):
@@ -180,6 +228,33 @@ class StartupHydrationTests(unittest.IsolatedAsyncioTestCase):
                 instance.data = await instance._async_update_data()
                 self.assertIs(sensors[0].is_on, False)
                 self.assertIsNone(sensors[1].is_on)
+
+    async def test_newest_rfid_detail_wins_during_partial_poll(self):
+        for online in (False, None):
+            with self.subTest(online=online):
+                rows = [{"id": "one"}, {"id": "two"}]
+                instance, api = self.coordinator({"rfid": rows})
+                api.collections["rfid"] = rows
+                instance.data = await instance._async_update_data()
+                sensor = entity_tests.BINARY_SENSOR_MODULE.GritHubDeviceMqttOnlineBinarySensor(
+                    instance, "entry", "rfid", rows[0]
+                )
+                self.assertIs(sensor.is_on, True)
+                api.rfid_detail_errors.add("two")
+                api.rfid_detail_entered = asyncio.Event()
+                api.rfid_detail_release = asyncio.Event()
+                poll = asyncio.create_task(instance._async_update_data())
+                await asyncio.wait_for(api.rfid_detail_entered.wait(), timeout=1)
+                detail = {"id": "one", "state": True}
+                if online is not None:
+                    detail["onlineStatus"] = online
+                instance._rfid_state_request_sequence += 1
+                newer = instance._rfid_state_request_sequence
+                instance._apply_current_rfid_detail("one", detail, newer)
+                api.rfid_detail_release.set()
+                instance.data = await asyncio.wait_for(poll, timeout=1)
+                self.assertEqual(instance.rfid_state_generation("one"), newer)
+                self.assertIs(sensor.is_on, online)
 
     async def test_gate_percentage_tracks_the_observation_and_calibration(self):
         instance, api = self.coordinator({"gate": [

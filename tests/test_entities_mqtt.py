@@ -275,6 +275,7 @@ def _load_modules() -> dict[str, types.ModuleType]:
 
     coordinator_module = types.ModuleType(f"{package_name}.coordinator")
     coordinator_module.MQTT_STATE_KEY = MQTT_STATE_KEY
+    coordinator_module.RFID_ONLINE_KEY = "_grit_rfid_online"
     sys.modules[coordinator_module.__name__] = coordinator_module
 
     const_spec = importlib.util.spec_from_file_location(
