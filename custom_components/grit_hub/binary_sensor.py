@@ -6,6 +6,7 @@ from homeassistant.const import EntityCategory
 
 from .api import obj_id
 from .const import DEVICE_TYPES, DOMAIN
+from .coordinator import RFID_ONLINE_KEY
 from .entity import GritHubEntity
 
 
@@ -110,11 +111,32 @@ class GritHubDeviceMqttOnlineBinarySensor(GritHubEntity, BinarySensorEntity):
 
     @property
     def available(self) -> bool:
-        return self.mqtt_online is not None
+        return self.is_on is not None
 
     @property
     def is_on(self) -> bool | None:
-        return self.mqtt_online
+        online = self.mqtt_online
+        if online is not None or not self.coordinator.last_update_success:
+            return online
+        # A device unplugged before setup cannot send its own offline frame.
+        errors = self.coordinator.data.get("errors", {})
+        if self.device_type in errors:
+            return None
+        if f"{self.device_type}_state" in errors:
+            after = self.coordinator.data.get("detail_after", {}).get(self.device_type)
+            generation = (
+                self.coordinator.collector_state_generation(self._device_id)
+                if self.device_type == "collector"
+                else self.coordinator.rfid_state_generation(self._device_id)
+            )
+            if after is None or generation <= after:
+                return None
+        if self.device_type == "collector":
+            return self.coordinator.collector_online(self._device_id)
+        device = self.current_device_observation
+        key = RFID_ONLINE_KEY if self.device_type == "rfid" else "onlineStatus"
+        reported = device.get(key) if device else None
+        return reported if isinstance(reported, bool) else None
 
 
 class GritHubPresenceOccupiedBinarySensor(GritHubEntity, BinarySensorEntity):

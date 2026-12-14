@@ -29,6 +29,8 @@ HUB_IP = "192.0.2.44"
 class DeviceInfo(dict):
     """Small DeviceInfo stand-in."""
 
+    via_device_id: str
+
     def __init__(self, **kwargs: Any) -> None:
         super().__init__(kwargs)
 
@@ -273,6 +275,7 @@ def _load_modules() -> dict[str, types.ModuleType]:
 
     coordinator_module = types.ModuleType(f"{package_name}.coordinator")
     coordinator_module.MQTT_STATE_KEY = MQTT_STATE_KEY
+    coordinator_module.RFID_ONLINE_KEY = "_grit_rfid_online"
     sys.modules[coordinator_module.__name__] = coordinator_module
 
     const_spec = importlib.util.spec_from_file_location(
@@ -338,6 +341,12 @@ class FakeApi:
 
 
 class FakeCoordinator:
+    hub_device_id = "hub-registry-id"
+
+    def async_add_listener(self, listener):
+        self.listener = listener
+        return lambda: setattr(self, "listener", None)
+
     def __init__(self, devices: dict[str, list[dict[str, Any]]]) -> None:
         self.data = {
             "devices": devices,
@@ -672,6 +681,9 @@ class FakeHass:
 
 class FakeEntry:
     entry_id = ENTRY_ID
+
+    def async_on_unload(self, callback):
+        self.cleanup = callback
 
 
 class EntityMqttTests(unittest.TestCase):
@@ -1055,6 +1067,18 @@ class EntityMqttTests(unittest.TestCase):
         self.assertTrue(mqtt_sensor.is_on)
         self.assertEqual(tuple(id(entity) for entity in entities), entity_ids)
 
+    def test_cover_calibrated_positions(self):
+        cover = self.gate_cover()
+        for closed, opened, position, percent in (
+            (50, 96, 50, 0), (40, 96, 40, 0), (36, 96, 96, 100),
+            (40, 96, 68, 50), (96, 40, 82, 25),
+        ):
+            with self.subTest(closed=closed, opened=opened, position=position):
+                self.gate.update(gateClosed=closed, gateOpen=opened)
+                self.gate[MQTT_STATE_KEY] = {"position": position, "open": position != closed}
+                self.assertEqual(cover.current_cover_position, percent)
+                self.assertEqual(cover.is_closed, position == closed)
+
     def test_cover_uses_strict_mqtt_position_and_open_state(self):
         self.gate[MQTT_STATE_KEY] = {
             "position": 87.6,
@@ -1067,6 +1091,23 @@ class EntityMqttTests(unittest.TestCase):
         self.gate[MQTT_STATE_KEY]["open"] = False
         self.assertTrue(cover.is_closed)
         self.gate[MQTT_STATE_KEY]["position"] = 101
+        self.assertIsNone(cover.current_cover_position)
+
+    def test_cover_never_shows_partial_or_degenerate_calibration_as_percent(self):
+        cover = self.gate_cover()
+        self.gate[MQTT_STATE_KEY] = {"position": 50, "open": False}
+        self.gate["gateClosed"] = 50
+        self.assertIsNone(cover.current_cover_position)
+        self.gate["gateOpen"] = 50
+        self.assertIsNone(cover.current_cover_position)
+        self.gate["gateOpen"] = 96
+        self.gate[MQTT_STATE_KEY]["position"] = 49
+        self.assertEqual(cover.current_cover_position, 0)
+        self.gate[MQTT_STATE_KEY]["position"] = 98
+        self.assertIsNone(cover.current_cover_position)
+        self.gate[MQTT_STATE_KEY]["open"] = True
+        self.assertEqual(cover.current_cover_position, 100)
+        self.gate[MQTT_STATE_KEY]["position"] = True
         self.assertIsNone(cover.current_cover_position)
 
     def test_cover_ignores_unproven_rest_state_before_mqtt(self):
@@ -1801,6 +1842,32 @@ class EntityMqttTests(unittest.TestCase):
         self.coordinator.last_update_success = False
         self.assertFalse(switch.available)
 
+    def test_offline_inventory_is_diagnostic_only_and_live_data_wins(self):
+        self.gate["onlineStatus"] = False
+        sensor = BINARY_SENSOR_MODULE.GritHubDeviceMqttOnlineBinarySensor(
+            self.coordinator, ENTRY_ID, "gate", self.gate
+        )
+        self.assertTrue(sensor.available)
+        self.assertFalse(sensor.is_on)
+        self.assertTrue(self.gate_cover().available)
+        self.coordinator.last_update_success = False
+        self.assertFalse(sensor.available)
+        self.coordinator.last_update_success = True
+        self.gate[MQTT_STATE_KEY] = {"online": True}
+        self.assertTrue(sensor.is_on)
+
+    def test_collector_diagnostic_uses_the_individual_online_observation(self):
+        self.collector_switch()
+        collector = self.coordinator.data["devices"]["collector"][0]
+        sensor = BINARY_SENSOR_MODULE.GritHubDeviceMqttOnlineBinarySensor(
+            self.coordinator, ENTRY_ID, "collector", collector
+        )
+        self.assertIs(sensor.is_on, True)
+        collector["_grit_collector_online"] = False
+        self.assertIs(sensor.is_on, False)
+        self.coordinator.data["errors"] = {"collector_state": "failed"}
+        self.assertFalse(sensor.available)
+
     def test_per_device_online_binary_sensor(self):
         sensor = BINARY_SENSOR_MODULE.GritHubDeviceMqttOnlineBinarySensor(
             self.coordinator,
@@ -1888,7 +1955,54 @@ class EntityMqttTests(unittest.TestCase):
         self.coordinator.mqtt_connected = False
         self.assertFalse(last_received.available)
 
+    def test_optional_sensors_wait_for_data_and_are_added_only_once(self):
+        self.coordinator.hub_data.pop("branch")
+        air = {"id": "air-one"}
+        trigger = {"id": "trigger-one"}
+        self.coordinator.data["devices"].update(airquality=[air], trigger=[trigger])
+        added = []
+        self.loop.run_until_complete(
+            SENSOR_MODULE.async_setup_entry(self.hass, self.entry, added.extend)
+        )
+        optional = {
+            "grit_hub_software_branch", "grit_hub_airquality_air-one_status",
+            "grit_hub_trigger_trigger-one_status",
+            f"grit_hub_{ENTRY_ID}_airquality_air-one_carbonDioxide",
+            f"grit_hub_{ENTRY_ID}_trigger_trigger-one_mqtt_rssi",
+        }
+        self.assertFalse(optional.intersection(e._attr_unique_id for e in added))
+        self.coordinator.hub_data["branch"] = "test"
+        air["mode"] = "auto"
+        air[MQTT_STATE_KEY] = {"carbonDioxide": 515}
+        trigger["state"] = False
+        trigger[MQTT_STATE_KEY] = {"rssi": -65}
+        self.coordinator.listener()
+        self.coordinator.listener()
+        reported = [e for e in added if e._attr_unique_id in optional]
+        self.assertEqual(len(reported), len(optional))
+        self.assertCountEqual([e.native_value for e in reported], ["test", "auto", False, 515, -65])
+        self.entry.cleanup()
+        self.assertIsNone(self.coordinator.listener)
+
+    def test_matching_device_names_use_type_and_keep_identity(self):
+        cover = self.gate_cover()
+        self.gate.update(name="Router", version="1.2.0")
+        original = cover.device_info
+        self.assertEqual(original["name"], "Router")
+        self.assertEqual(original["sw_version"], "1.2.0")
+        self.assertEqual(original["via_device_id"], self.coordinator.hub_device_id)
+        trigger = {"id": "trigger-one", "name": "Router"}
+        self.coordinator.data["devices"]["trigger"] = [trigger]
+        self.gate[MQTT_STATE_KEY] = {"firmware_version": "1.2.1"}
+        self.assertEqual(cover.device_info["name"], "Router (Gate)")
+        self.assertEqual(cover.device_info["sw_version"], "1.2.1")
+        self.assertEqual(cover.device_info["identifiers"], original["identifiers"])
+        other = SENSOR_MODULE.GritHubMqttFirmwareSensor(self.coordinator, ENTRY_ID, "trigger", trigger)
+        self.assertEqual(other.device_info["name"], "Router (Trigger)")
+
     def test_diagnostics_are_created_once_with_stable_non_topic_ids(self):
+        self.gate[MQTT_STATE_KEY] = {"rssi": -60}
+        self.switch_device[MQTT_STATE_KEY] = {"rssi": -68}
         sensor_entities = self.run_setup(SENSOR_MODULE, self.hass, self.entry)
         binary_entities = self.run_setup(
             BINARY_SENSOR_MODULE, self.hass, self.entry

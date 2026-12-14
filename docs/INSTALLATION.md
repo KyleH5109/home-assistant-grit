@@ -1,6 +1,6 @@
 # Installation
 
-GRIT Hub is an experimental Home Assistant custom integration. `v0.3.2` is the
+GRIT Hub is an experimental Home Assistant custom integration. `v0.3.3` is the
 current release. It installs through HACS as a Custom Repository and is not in
 the default HACS catalogue.
 
@@ -70,8 +70,10 @@ The normal flow applies these internal defaults:
 | MQTT keepalive | `60` seconds |
 | REST interval | `30` seconds |
 
-MQTT username and password are required. Copy the Hub's per-hub read-only MQTT
-credential. Setup does not probe with a built-in shared password.
+Copy the read-only username and password from **Admin > Remote Access > MQTT
+Connections** on the GRIT Hub. You do not need to create an account on a
+separate broker. Use the Hub-specific login when available. Some older Hubs
+show only a shared login. Setup does not probe with a built-in shared password.
 
 Setup is bounded and fail closed. It does not publish, operate hardware, scan
 hosts or ports, retry in the background, or guess another endpoint.
@@ -111,9 +113,10 @@ separately stated and explicitly authorized manual procedure.
 The Options flow changes only the REST scan interval.
 
 Use **Reconfigure** to change API and MQTT connection settings. Leave the API
-token blank to preserve the stored token. Leave the MQTT password blank to
-preserve it while a username remains configured; clearing the username also
-clears the stored password. The replacement token and MQTT subscription are
+token blank to preserve the stored token. Leave the MQTT password blank only
+when keeping the same username. To change logins, enter both new values.
+Clearing the username does not remove a configured login.
+The replacement token and MQTT subscription are
 validated before mutation. A successful reconfigure updates the existing entry
 and reloads it once, preserving device and entity identity.
 
@@ -135,9 +138,12 @@ After your edge Hub offers a Hub-specific read-only MQTT credential:
    update. The legacy-credential repair notice clears after the successful
    reload.
 
-If the Hub has not yet received that update, keep the existing connection and
-the repair notice. The integration does not create broker credentials on the
-Hub. Do not publish either credential in logs or support messages.
+If only the shared login is listed, keep the existing connection. Hub releases
+through 1.1.1212 show only that login, so the integration skips the replacement
+notice on those versions. On newer or unknown versions, a shared login shows
+an informational warning with instructions. The integration cannot generate
+or revoke broker credentials. Do not publish either credential in logs or
+support messages.
 
 ## Normal uninstall
 

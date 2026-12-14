@@ -16,6 +16,7 @@ if os.environ.get("GRIT_HUB_HA_SMOKE") == "1":
     from unittest.mock import patch
 
     from homeassistant.config_entries import ConfigEntryState
+    from homeassistant.helpers import device_registry as dr
     from homeassistant.helpers import entity_registry as er
 
     from custom_components.grit_hub.const import (
@@ -57,7 +58,8 @@ if os.environ.get("GRIT_HUB_HA_SMOKE") == "1":
             )
 
         collections = {
-            "gate": [{"id": "gate-one", "displayName": "Test Gate"}],
+            "gate": [{"id": "gate-one", "displayName": "Test Gate",
+                      "gateClosed": 50, "gateOpen": 96, "version": "1.2.0"}],
             "airquality": [
                 {
                     "id": "air-one",
@@ -152,6 +154,24 @@ if os.environ.get("GRIT_HUB_HA_SMOKE") == "1":
             assert f"grit_hub_{entry.entry_id}_airquality_air-one_density25" in unique_ids
             assert f"grit_hub_{entry.entry_id}_pressure_pressure-one_pressure" in unique_ids
             assert f"grit_hub_{entry.entry_id}_climate_climate-one_temperature" in unique_ids
+            assert "grit_hub_software_branch" not in unique_ids
+            assert "grit_hub_airquality_air-one_status" not in unique_ids
+            co2_id = f"grit_hub_{entry.entry_id}_airquality_air-one_carbonDioxide"
+            assert co2_id not in unique_ids
+            devices = dr.async_get(hass)
+            cover_id = registry.async_get_entity_id("cover", DOMAIN, "grit_hub_gate_gate-one")
+            hub_id = registry.async_get_entity_id("sensor", DOMAIN, "grit_hub_status")
+            gate = devices.async_get(registry.async_get(cover_id).device_id)
+            hub = devices.async_get(registry.async_get(hub_id).device_id)
+            assert gate and hub and gate.via_device_id == hub.id
+            assert gate.sw_version == "1.2.0"
+            coordinator = entry.runtime_data.coordinator
+            coordinator.handle_mqtt_message(_HUB_ID, "gate", "gate-one", "st", {"p": "50", "av": "1.2.1"})
+            coordinator.handle_mqtt_message(_HUB_ID, "airquality", "air-one", "q", {"co2": 650})
+            await hass.async_block_till_done()
+            assert devices.async_get(gate.id).sw_version == "1.2.1"
+            assert hass.states.get(cover_id).attributes["current_position"] == 0
+            assert hass.states.get(registry.async_get_entity_id("sensor", DOMAIN, co2_id)).state == "650"
 
             locate_entity_id = registry.async_get_entity_id(
                 "button", DOMAIN, "grit_hub_gate_gate-one_locate"

@@ -3,6 +3,25 @@
 All notable project changes are recorded here. This project uses semantic
 versioning for public releases.
 
+## 0.3.3 — 2026-12-13
+
+### Fixed
+
+- Scale live gate positions to each gate's calibration. Fully closed reads
+  0% and fully open reads 100%, including gates with reversed travel.
+- Show where to find the Hub's MQTT login. Stop asking users on Hub versions
+  through 1.1.1212 to replace the only login offered. Where a notice still
+  applies, show instructions instead of an empty repair dialog.
+- Read signal strength from compact mesh reports. Show a known offline device
+  as disconnected before its first MQTT report.
+- Wait for a value before adding Status, Software Branch, MQTT RSSI and CO₂
+  sensors. Home Assistant may retain unavailable entries from an older install.
+- Show reported firmware and the parent Hub on device pages. Include the
+  device type when different types share a name. Existing entity IDs stay
+  the same.
+- Identify missing startup replies by device type and inventory number
+  without logging device names or IDs.
+
 ## 0.3.2 — 2026-11-28
 
 ### Fixed

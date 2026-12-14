@@ -41,6 +41,12 @@ state route, capture the MQTT sequence before the command, and require a newer
 matching MQTT observation. There is no unproven REST gate-state fallback and no
 assumption that a retained MQTT status exists. A missing response leaves that
 gate Unknown without erasing valid state accepted for another gate.
+The cover maps each gate's calibrated closed and open positions to 0% and
+100%, including gates whose open value is lower than their closed value.
+Incomplete or identical endpoints leave the percentage unknown. If the Hub
+supplies neither endpoint, the integration retains the original 0–100 scale.
+The percentage clears after a calibration change or a state change without
+a position. A conflicting endpoint is omitted when explicit state disagrees.
 Availability requires a successful REST update, an active MQTT subscription,
 and no explicit offline report. Attributes are restricted to bounded
 allowlisted diagnostics.
@@ -173,8 +179,10 @@ All are diagnostic entities:
   `disableHubButtons` value.
 - **MQTT Connection** — dedicated client connection/subscription state; always
   available so broker loss remains visible.
-- **MQTT Online** — per-device bounded MQTT online observation, available only
-  after a supported value has been observed.
+- **MQTT Online** — uses the device's MQTT online observation. Before the
+  first report, it uses the Hub's `onlineStatus` from a successful inventory
+  refresh or the individual detail read for collectors and RFID readers.
+  This fallback affects only the diagnostic.
 - **Presence Occupied** — occupancy-class binary sensor from the Presence
   device's MQTT `/cov` report. Unknown stays unknown until a coverage report
   arrives; an offline device is unavailable. Its two small attributes identify
@@ -186,6 +194,13 @@ Hub diagnostic sensors are **Status**, **Device Count**, **Hub IP Address**,
 **Hub Software Version**, and **Software Branch**. Generic status sensors may be
 created for air-quality, Temp/Humidity Sensors, presence, pressure, dustbin, magswipe, scanner,
 trigger, and extender devices.
+
+Software Branch, device Status, MQTT RSSI and carbon dioxide appear when a
+value first arrives. Existing entity IDs stay the same. Home Assistant can
+retain previously registered entities as unavailable after an upgrade.
+Devices link to their Hub and show the firmware version when reported.
+If devices of different types share a name, the integration adds their type
+to the display name. Existing entity IDs with a numeric suffix stay intact.
 
 Air-quality devices also expose measurement sensors for PM1, PM2.5, PM4, PM10
 (µg/m³), temperature (°C), humidity (%), carbon dioxide (ppm), VOC index, and
@@ -208,7 +223,8 @@ Sensor-only AirGuard 4.1 and 5.1 units have no filter switch.
 Every uniquely discovered device may also receive these diagnostics when a
 supported value exists:
 
-- **MQTT RSSI** — signal strength in dBm;
+- **MQTT RSSI** — signal strength in dBm from a direct reading or the average
+  in a compact mesh telemetry report.
 - **MQTT Firmware** — bounded firmware text;
 - **MQTT Last Received** — UTC timestamp of the last accepted device MQTT
   message for that device. Every accepted device message updates it. While MQTT

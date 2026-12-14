@@ -23,6 +23,7 @@ from .const import (
 _LOGGER = logging.getLogger(__name__)
 MQTT_STATE_KEY = "_grit_mqtt"
 RFID_ENABLED_KEY = "_grit_rfid_enabled"
+RFID_ONLINE_KEY = "_grit_rfid_online"
 RFID_STATE_GENERATION_KEY = "_grit_rfid_state_generation"
 COLLECTOR_STATE_KEY = "_grit_collector_state"
 COLLECTOR_STATE_CHANGING_KEY = "_grit_collector_state_changing"
@@ -46,7 +47,9 @@ _MAX_IDENTIFIER_LENGTH = 128
 _MAX_MESSAGE_TYPE_LENGTH = 128
 _MAX_FIRMWARE_LENGTH = 128
 _MAX_SOURCE_SEQUENCE = (1 << 63) - 1
-_ORDERING_CATEGORIES = ("gate", "state", "online", "rssi", "firmware", "measurement")
+_ORDERING_CATEGORIES = (
+    "gate", "state", "online", "rssi", "direct_rssi", "firmware", "measurement"
+)
 _MEASUREMENT_LIMITS = {
     "density01": (0, 1_000_000),
     "density25": (0, 1_000_000),
@@ -86,6 +89,7 @@ _COMMAND_STATE_FIELDS = {
     "airquality": "state",
 }
 _GATE_STARTUP_RESPONSE_TYPES = frozenset({"sts", "tel"})
+_GATE_POSITION_REPORTS = _GATE_STARTUP_RESPONSE_TYPES | {"mv-d", "p", "st"}
 _GRITLOCK_STARTUP_RESPONSE_TYPES = frozenset({"sts", "tel"})
 _RECONCILIATION_CONCURRENCY = 4
 _RECONCILIATION_MAX_TARGETS = 64
@@ -465,6 +469,12 @@ def _preserve_mqtt_state(
                 continue
             state = _sanitize_mqtt_state(candidates[0].get(MQTT_STATE_KEY))
             if state is not None:
+                if device_type == "gate" and any(
+                    refreshed.get(key) != candidates[0].get(key)
+                    for key in ("gateClosed", "gateOpen")
+                ):
+                    # Do not reinterpret a past observation on a new scale.
+                    state.pop("position", None)
                 refreshed[MQTT_STATE_KEY] = state
 
         # Do not re-append devices omitted from a successful REST inventory.
@@ -574,7 +584,7 @@ def _payload_state(
         updates["online"] = online
 
     rssi = _first_valid(
-        payload, ("rssi",), lambda value: _bounded_number(value, -200, 0)
+        payload, ("rssi", "compact_rssi"), lambda value: _bounded_number(value, -200, 0)
     )
     if rssi is not _INVALID:
         updates["rssi"] = rssi
@@ -608,6 +618,7 @@ class GritHubCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             update_interval=timedelta(seconds=scan_interval),
         )
         self.api = api
+        self.hub_device_id: str | None = None
         self._mqtt_connected = False
         self._mqtt_connection_generation = 0
         self._mqtt_receive_sequence = 0
@@ -833,6 +844,7 @@ class GritHubCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             ):
                 continue
             device[RFID_ENABLED_KEY] = enabled
+            device[RFID_ONLINE_KEY] = prior.get(RFID_ONLINE_KEY)
             device[RFID_STATE_GENERATION_KEY] = prior_generation
 
     @staticmethod
@@ -878,6 +890,10 @@ class GritHubCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             if field in detail:
                 merged[field] = detail[field]
         merged[RFID_ENABLED_KEY] = enabled
+        # The lock uses onlineStatus separately. Tie only the diagnostic to
+        # this generation, even when the latest detail omits connectivity.
+        online = detail.get("onlineStatus")
+        merged[RFID_ONLINE_KEY] = online if isinstance(online, bool) else None
         merged[RFID_STATE_GENERATION_KEY] = request_generation
         collection[index] = merged
         return True
@@ -2350,8 +2366,7 @@ class GritHubCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
     async def _async_reconciliation_loop(self) -> None:
         current_task = asyncio.current_task()
-        ran_pass = False
-        reconciled = True
+        incomplete = None
         try:
             for _ in range(_RECONCILIATION_MAX_PASSES):
                 if (
@@ -2359,14 +2374,13 @@ class GritHubCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     or not self._mqtt_connected
                 ):
                     break
-                ran_pass = True
                 self._reconcile_again = False
-                reconciled = await self._async_request_device_telemetry()
+                incomplete = await self._async_request_device_telemetry()
                 if not self._reconcile_again:
                     break
-            if ran_pass and not reconciled:
+            if incomplete:
                 _LOGGER.warning(
-                    "GRIT device state reconciliation was incomplete"
+                    "GRIT device state reconciliation was incomplete (%s)", incomplete
                 )
             self._reconcile_again = False
         except asyncio.CancelledError:
@@ -2385,14 +2399,15 @@ class GritHubCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 if restart:
                     self.start_state_reconciliation()
 
-    async def _async_request_device_telemetry(self) -> bool:
-        """Request and await fresh startup state for supported devices."""
+    async def _async_request_device_telemetry(self) -> str | None:
+        """Return a redacted summary of missing startup data, if any."""
         data = self.data if isinstance(self.data, dict) else {}
         devices = data.get("devices")
         if not isinstance(devices, dict):
-            return False
+            return "inventory unavailable"
 
         targets: list[tuple[str, str]] = []
+        labels: dict[tuple[str, str], str] = {}
         inventory_incomplete = False
         expected_triggers = frozenset[str]()
         for device_type in _STARTUP_TELEMETRY_DEVICE_TYPES:
@@ -2430,6 +2445,10 @@ class GritHubCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     if identifier in expected_triggers
                 ]
             targets.extend((device_type, identifier) for identifier in unique)
+            # Use one-based Hub inventory order. Keep names and IDs out of logs.
+            for number, identifier in enumerate(identifiers, 1):
+                if identifier is not None:
+                    labels[device_type, identifier] = f"{device_type} #{number}"
 
         truncated = len(targets) > _RECONCILIATION_MAX_TARGETS
         targets = targets[:_RECONCILIATION_MAX_TARGETS]
@@ -2489,10 +2508,15 @@ class GritHubCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 timeout=_RECONCILIATION_PASS_TIMEOUT,
             )
         except asyncio.TimeoutError:
-            return False
+            return "telemetry pass timed out"
         finally:
             self._clear_startup_hydration(session)
-        return not truncated and not inventory_incomplete and all(results)
+        missing = [labels[target] for target, ok in zip(targets, results) if not ok]
+        if truncated:
+            missing.append("target limit reached")
+        if inventory_incomplete:
+            missing.append("missing or duplicate inventory IDs")
+        return ", ".join(missing) or None
 
     async def _async_request_target_telemetry(
         self,
@@ -3048,6 +3072,11 @@ class GritHubCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             previous_devices,
             data["devices"],
         )
+        # A partial refresh may contain both retained and newly read records.
+        data["detail_after"] = {
+            "collector": self._collector_state_request_sequence,
+            "rfid": self._rfid_state_request_sequence,
+        }
         if not await self._async_refresh_collector_states(data["devices"]):
             data["errors"]["collector_state"] = (
                 "Collector state refresh was incomplete"
@@ -3303,11 +3332,15 @@ class GritHubCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             _sanitize_mqtt_state(device.get(MQTT_STATE_KEY)) or {}
         )
         categories = {_FIELD_CATEGORIES[field] for field in updates}
+        # Direct readings still order the entire frame against earlier direct
+        # readings. Compact telemetry only contributes to signal ordering.
+        if "rssi" in categories and "rssi" in payload:
+            categories.add("direct_rssi")
         previous_ordering = previous_state.get("_ordering", {})
         if not isinstance(previous_ordering, dict):
             previous_ordering = {}
 
-        for category in categories:
+        for category in tuple(categories):
             marker = previous_ordering.get(category, {})
             if not isinstance(marker, dict):
                 continue
@@ -3315,31 +3348,19 @@ class GritHubCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             previous_timestamp = marker.get("source_timestamp")
             if (
                 previous_sequence is not None
-                and (
-                    not sequence_present
-                    or source_sequence <= previous_sequence
-                )
-            ):
-                if rfid_event_scheduled or gritlock_startup_accepted:
-                    self._touch_device_mqtt_last_received(
-                        devices=devices,
-                        collection=collection,
-                        device_type=device_type,
-                        matches=matches,
-                        bump_sequence=not gritlock_startup_accepted,
-                    )
-                    return True
-                _LOGGER.debug(
-                    "GRIT MQTT message rejected: update is not newer"
-                )
-                return False
-            if (
+                and (not sequence_present or source_sequence <= previous_sequence)
+            ) or (
                 previous_timestamp is not None
                 and (
                     not timestamp_present
                     or source_timestamp <= previous_timestamp
                 )
             ):
+                if category == "rssi" and len(categories) > 1:
+                    # Keep the newer signal without rejecting independent state.
+                    updates.pop("rssi")
+                    categories.remove("rssi")
+                    continue
                 if rfid_event_scheduled or gritlock_startup_accepted:
                     self._touch_device_mqtt_last_received(
                         devices=devices,
@@ -3354,7 +3375,26 @@ class GritHubCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 )
                 return False
 
+        # Keep the existing command evidence from _payload_state. A calibrated
+        # display inference alone cannot provide a fresh command observation.
+        observed_open = updates.get("open")
+        if (
+            device_type == "gate" and root_message_type in _GATE_POSITION_REPORTS
+            and "position" in updates
+            and _first_valid(payload, ("open", "state"), _strict_bool) is _INVALID
+        ):
+            closed, opened = device.get("gateClosed"), device.get("gateOpen")
+            if closed is not None and opened is not None and closed != opened:
+                position = updates["position"]
+                updates["open"] = abs(position - opened) < abs(position - closed)
+
         next_state = dict(previous_state)
+        if (
+            device_type == "gate" and "open" in updates
+            and updates["open"] != previous_state.get("open")
+        ):
+            # A state-only transition supersedes the old servo reading.
+            next_state.pop("position", None)
         next_state.update(updates)
         if not gritlock_startup_accepted:
             self._mqtt_receive_sequence += 1
@@ -3400,6 +3440,11 @@ class GritHubCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             else {}
         )
         for field in updates:
+            if field == "open" and updates[field] is not observed_open:
+                # Display-only reports cannot advance the confirmation boundary.
+                if updates[field] is not previous_state.get(field):
+                    next_observations.pop(field, None)
+                continue
             next_observations[field] = self._mqtt_receive_sequence
         next_state[_FIELD_OBSERVATIONS_KEY] = next_observations
 

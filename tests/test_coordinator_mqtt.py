@@ -508,6 +508,22 @@ class CoordinatorMqttTests(unittest.TestCase):
                 self.assertEqual(state["position"], position)
                 self.assertIs(state["open"], expected_open)
 
+    def test_gate_position_only_reports_use_calibrated_endpoints(self):
+        for closed, opened in ((50, 70), (96, 40)):
+            with self.subTest(closed=closed, opened=opened):
+                instance = self.coordinator(devices={"gate": [{
+                    "id": "device-gate", "gateClosed": closed, "gateOpen": opened,
+                }]})
+                for position, expected in ((opened, True), (closed, False)):
+                    self.send(instance, message_type="sts", payload={"p": str(position)})
+                    self.assertIs(self.mqtt_state(instance).get("open"), expected)
+                self.send(instance, message_type="st", payload={"p": (closed + opened) / 2})
+                self.assertIs(self.mqtt_state(instance)["open"], False)
+                self.send(instance, message_type="st", payload={"p": opened, "open": False})
+                self.assertFalse(self.mqtt_state(instance)["open"])
+                self.send(instance, message_type="mv", payload={"p": opened})
+                self.assertFalse(self.mqtt_state(instance)["open"])
+
     def test_gate_mid_position_preserves_previous_open_state(self):
         instance = self.coordinator()
         self.assertTrue(self.send(instance, payload={"open": True}))
@@ -2449,7 +2465,7 @@ class CoordinatorReconciliationTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertTrue(instance.mqtt_connected)
 
-    async def test_failed_reconciliation_is_generic_and_does_not_repeat(self):
+    async def test_failed_reconciliation_names_inventory_slot_once_without_ids(self):
         api = FakeApi()
         api.telemetry_errors.add(("gate", "device-gate"))
         instance = self.coordinator(api)
@@ -2467,6 +2483,7 @@ class CoordinatorReconciliationTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("device-gate", combined)
         self.assertNotIn("device-rfid", combined)
         self.assertEqual(api.telemetry_calls, calls_after_failure)
+        self.assertIn("gate #1", combined)
 
     def gritlock_instance(
         self,

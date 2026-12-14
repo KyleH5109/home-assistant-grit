@@ -310,6 +310,7 @@ def _install_stubs(package_name: str) -> None:
         lambda *_args, **_kwargs: None
     )
     device_registry.DeviceEntry = object
+    device_registry.async_get = lambda _hass: mock.Mock()
 
     entity_registry.async_get = _async_get
     entity_registry.async_entries_for_config_entry = (
@@ -670,7 +671,34 @@ class RuntimeMqttTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.hass.config_entries.forward_calls, 1)
         await RUNTIME_MODULE.async_unload_entry(self.hass, entry)
 
-    async def test_legacy_blank_credentials_still_connect_and_are_flagged(
+    async def test_shared_only_hub_clears_unactionable_repair(self):
+        data = valid_entry_data()
+        data[RUNTIME_MODULE.CONF_MQTT_USERNAME] = RUNTIME_MODULE._LEGACY_MQTT_USERNAME
+        data[RUNTIME_MODULE.CONF_MQTT_PASSWORD] = RUNTIME_MODULE._LEGACY_MQTT_PASSWORD
+        with mock.patch.object(RUNTIME_MODULE.ir, "async_create_issue") as create, \
+             mock.patch.object(RUNTIME_MODULE.ir, "async_delete_issue") as delete:
+            entry = await self.setup_entry(data)
+            self.addAsyncCleanup(RUNTIME_MODULE.async_unload_entry, self.hass, entry)
+            for version in ("1.1.1206", "v1.1.1212"):
+                delete.reset_mock()
+                RUNTIME_MODULE._async_update_repair_issues(
+                    self.hass, entry, uses_legacy_credential=True,
+                    hub_data={"softwareVersion": version},
+                )
+                delete.assert_any_call(
+                    self.hass, RUNTIME_MODULE.DOMAIN,
+                    f"{RUNTIME_MODULE.ISSUE_LEGACY_MQTT_CREDENTIAL}_{entry.entry_id}",
+                )
+            create.assert_not_called()
+            RUNTIME_MODULE._async_update_repair_issues(
+                self.hass, entry, uses_legacy_credential=True,
+                hub_data={"hubVersion": "2.0.0"},
+            )
+            self.assertFalse(create.call_args.kwargs["is_fixable"])
+            self.assertEqual(create.call_args.kwargs["translation_key"],
+                             RUNTIME_MODULE.ISSUE_LEGACY_MQTT_CREDENTIAL)
+
+    async def test_legacy_blank_credentials_still_connect_on_shared_only_hubs(
         self,
     ) -> None:
         data = valid_entry_data()
@@ -706,12 +734,7 @@ class RuntimeMqttTests(unittest.IsolatedAsyncioTestCase):
             RUNTIME_MODULE._LEGACY_MQTT_USERNAME,
             repr(entry.data),
         )
-        self.assertTrue(
-            any(
-                RUNTIME_MODULE.ISSUE_LEGACY_MQTT_CREDENTIAL in str(item)
-                for item in created
-            )
-        )
+        self.assertFalse(created)
         await RUNTIME_MODULE.async_unload_entry(self.hass, entry)
 
     async def test_message_callback_is_marshaled_to_event_loop(self) -> None:

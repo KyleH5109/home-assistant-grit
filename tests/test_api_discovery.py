@@ -63,6 +63,15 @@ API = _load_api()
 
 
 class ApiHubTests(unittest.TestCase):
+    def test_gate_calibration_and_device_metadata_are_bounded(self):
+        raw = {"gateClosed": 50, "gateOpen": 96, "version": "1.2.3", "onlineStatus": False}
+        self.assertEqual(API.sanitize_device_data(raw, device_type="gate"), raw)
+        self.assertEqual(API.sanitize_device_data(raw, device_type="trigger"),
+                         {"version": "1.2.3", "onlineStatus": False})
+        self.assertEqual(API.sanitize_device_data({
+            "gateClosed": True, "gateOpen": 101, "version": {}, "onlineStatus": "false",
+        }, device_type="gate"), {})
+
     def test_presence_collection_keeps_only_bounded_radar_configuration(self):
         result = API.sanitize_device_data({
             "id": "presence-test", "name": "Shop Presence",
@@ -388,11 +397,13 @@ class ApiHubTests(unittest.TestCase):
                         "id": "reader-test",
                         "state": state,
                         "lockout": False,
+                        "onlineStatus": False,
                     },
                     device_type="rfid",
                 )
                 self.assertNotIn("state", rfid)
                 self.assertNotIn("lockout", rfid)
+                self.assertNotIn("onlineStatus", rfid)
 
     def test_individual_rfid_get_is_bounded_and_sanitized(self):
         client = self.client()
