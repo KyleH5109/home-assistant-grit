@@ -579,6 +579,39 @@ class GritlockPipelineTests(unittest.IsolatedAsyncioTestCase):
         status(1)
         self.assertIs(sensor.is_on, True)
 
+    async def test_pending_report_does_not_survive_offline_then_rejoin(self):
+        instance, api = self.offline_shop()
+        instance.data["devices"]["trigger"][1]["onlineStatus"] = True
+        await self.settle(instance, (("trigger-two", 1, 1),))
+        await instance._async_update_data()
+        api.collections["trigger"][1]["onlineStatus"] = True
+        await instance._async_update_data()
+        await self.settle(instance, (("trigger-one", 1, 1),))
+        self.assertIsNone(instance.gritlock_state)
+        self.assertEqual(instance.gritlock_live_unconfirmed_trigger_count(), 1)
+        await self.settle(instance, (("trigger-two", 1, 1),))
+        self.assertIs(instance.gritlock_state, True)
+
+    async def test_offline_poll_preserves_remaining_and_inflight_reports(self):
+        instance, api = self.offline_shop()
+        instance.data["devices"]["trigger"][1]["onlineStatus"] = True
+        self.emit(instance, (("trigger-one", 1, 1), ("trigger-two", 1, 0)))
+        old = instance._gritlock_live_burst
+        await instance._async_update_data()
+        self.assertEqual(set(old.observations), {"trigger-one", "trigger-two"})
+        self.assertEqual(set(instance._gritlock_live_burst.observations), {"trigger-one"})
+        await instance._gritlock_settle_task
+        self.assertIs(instance.gritlock_state, True)
+
+        async def poll():
+            self.emit(instance, (("trigger-one", 1, 1), ("trigger-two", 1, 0)))
+            return api.health
+
+        api.health_check = poll
+        await instance._async_update_data()
+        await instance._gritlock_settle_task
+        self.assertEqual(instance.gritlock_evidence_source, "disagreement")
+
     async def test_return_after_full_consensus_requires_new_evidence(self):
         instance, api = self.offline_shop()
         instance.data["devices"]["trigger"][1]["onlineStatus"] = True

@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import asyncio
 from collections import Counter
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, timezone
 import logging
 import math
@@ -626,7 +626,6 @@ class GritHubCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._refresh_sequence = 0
         self._hub_update_sequence = 0
         self._gritlock_update_sequence = 0
-        self._trigger_poll_boundary = 0
         self._gritlock_state_observation: (
             _GritlockStateObservation | None
         ) = None
@@ -1747,6 +1746,40 @@ class GritHubCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             participants |= reporters.intersection(offline)
         return participants, bool(unique) and complete
 
+    def _expire_offline_reports(
+        self, triggers: list[dict[str, Any]], before_poll: int
+    ) -> None:
+        """Do not reuse pre-offline reports when a Trigger rejoins."""
+        offline = {
+            _telemetry_identifier(trigger) for trigger in triggers
+            if trigger.get("onlineStatus") is False
+        }
+        if not offline:
+            return
+        burst = self._gritlock_live_burst
+        if burst is not None:
+            remaining = {
+                tid: obs for tid, obs in burst.observations.items()
+                if tid not in offline or obs.receive_sequence > before_poll
+            }
+            if len(remaining) != len(burst.observations):
+                # Retire the stale burst without modifying its evidence.
+                # The refresh schedules settlement for remaining reporters.
+                self._cancel_gritlock_settle_task()
+                self._gritlock_live_burst = (
+                    replace(burst, observations=remaining) if remaining else None
+                )
+        for tid in self._gritlock_status_snapshot.keys() & offline:
+            if self._gritlock_status_snapshot[tid].receive_sequence <= before_poll:
+                del self._gritlock_status_snapshot[tid]
+        startup = self._gritlock_startup_snapshot
+        if startup is not None:
+            for tid in startup.observations.keys() & offline:
+                if startup.observations[tid][1] <= before_poll:
+                    del startup.observations[tid]
+            if not startup.observations:
+                startup.last_received_monotonic = None
+
     def _cancel_gritlock_settle_task(self) -> None:
         """Cancel the one bounded live-burst settlement task."""
         task = self._gritlock_settle_task
@@ -1832,10 +1865,7 @@ class GritHubCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             if observation.explicitly_participating
         )
         rest_participants, rest_usable = self._rest_gritlock_participants(
-            reporters=frozenset(
-                tid for tid, obs in burst.observations.items()
-                if obs.receive_sequence > self._trigger_poll_boundary
-            )
+            reporters=frozenset(burst.observations)
         )
         if rest_usable:
             if not rest_participants:
@@ -2176,10 +2206,7 @@ class GritHubCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             return False
 
         current, usable = self._rest_gritlock_participants(
-            reporters=frozenset(
-                tid for tid, (_, sequence) in snapshot.observations.items()
-                if sequence > self._trigger_poll_boundary
-            )
+            reporters=frozenset(snapshot.observations)
         )
         if usable and not current:
             # Wait for another report or the deadline, not a zero-delay retry.
@@ -3184,22 +3211,7 @@ class GritHubCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 if report.receive_sequence > reports_before_poll and tid in participants
             }
             if usable:
-                # Select fresh returning reporters at settle time. A partial
-                # burst may predate this poll and must remain immutable.
-                self._trigger_poll_boundary = reports_before_poll
-                for tid in self._gritlock_status_snapshot.keys() - participants:
-                    if self._gritlock_status_snapshot[tid].receive_sequence <= reports_before_poll:
-                        del self._gritlock_status_snapshot[tid]
-                startup = self._gritlock_startup_snapshot
-                if startup is not None:
-                    for trigger in data["devices"]["trigger"]:
-                        if trigger.get("onlineStatus") is not False:
-                            continue
-                        tid = _telemetry_identifier(trigger)
-                        if tid in startup.observations and startup.observations[tid][1] <= reports_before_poll:
-                            del startup.observations[tid]
-                    if not startup.observations:
-                        startup.last_received_monotonic = None
+                self._expire_offline_reports(data["devices"]["trigger"], reports_before_poll)
                 # A previously unanimous observation may include a Trigger
                 # that went offline and has now rejoined with a different state.
                 prior, known = self._rest_gritlock_participants(previous_devices)
