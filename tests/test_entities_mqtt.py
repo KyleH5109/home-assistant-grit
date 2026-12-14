@@ -2228,7 +2228,6 @@ class EntityMqttTests(unittest.TestCase):
             attributes,
             {
                 "evidence_source": "live_gl_d",
-                "unconfirmed_trigger_count": 2,
             },
         )
         serialized = repr(attributes)

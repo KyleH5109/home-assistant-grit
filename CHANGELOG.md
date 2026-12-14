@@ -3,6 +3,10 @@
 All notable project changes are recorded here. This project uses semantic
 versioning for public releases.
 
+## 0.3.8 — 2026-12-14
+
+- Show the unconfirmed Trigger count only for completed Home Assistant lock or unlock commands. A reconnect no longer counts other Triggers as missing, and the count no longer ticks down as replies arrive.
+
 ## 0.3.7 — 2026-12-14
 
 - Show AM or PM when the Hub supplies it. Keep 24-hour schedules in 24-hour format.

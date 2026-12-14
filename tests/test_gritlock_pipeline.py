@@ -575,11 +575,12 @@ class GritlockPipelineTests(unittest.IsolatedAsyncioTestCase):
             instance.mqtt_connection_generation, instance.last_gritlock_report_sequence, 0
         )
         await self.settle(instance, (("trigger-two", 1, 1),))
-        self.assertEqual(shop.extra_state_attributes["unconfirmed_trigger_count"], 4)
+        self.assertNotIn("unconfirmed_trigger_count", shop.extra_state_attributes)
         self.assertTrue(all(sensor.is_on is False for sensor in sensors))
         for row in rows:
             row["gritLockState"] = True
         await instance._async_update_data()
+        self.assertNotIn("unconfirmed_trigger_count", shop.extra_state_attributes)
         self.assertIs(shop.is_locked, True)
         self.assertTrue(all(sensor.is_on is False for sensor in sensors))
         self.assertEqual(api.gritlock_calls, [])

@@ -61,18 +61,16 @@ class GritHubSystemLock(GritHubEntity, LockEntity):
         source = getattr(self.coordinator, "gritlock_evidence_source", None)
         if isinstance(source, str) and source and len(source) <= 64:
             attributes["evidence_source"] = source
-        # A timed-out command can have fewer fresh replies than the open
-        # burst. Retire its result on the next gl-d or connection change.
+        # Only commands expect every participant to reply. A reconnect can
+        # produce a single report and must not count its peers as missing.
         result = self._last_confirmation
         if result is not None and result[:2] == (
             self.coordinator.mqtt_connection_generation,
             self.coordinator.last_gritlock_report_sequence,
         ):
             count = result[2]
-        else:
-            count = self.coordinator.gritlock_live_unconfirmed_trigger_count()
-        if isinstance(count, int) and 0 <= count <= 64:
-            attributes["unconfirmed_trigger_count"] = count
+            if isinstance(count, int) and 0 <= count <= 64:
+                attributes["unconfirmed_trigger_count"] = count
         return attributes
 
     async def async_lock(self, **kwargs) -> None:
