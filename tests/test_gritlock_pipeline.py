@@ -579,6 +579,28 @@ class GritlockPipelineTests(unittest.IsolatedAsyncioTestCase):
         status(1)
         self.assertIs(sensor.is_on, True)
 
+    async def test_return_after_full_consensus_requires_new_evidence(self):
+        instance, api = self.offline_shop()
+        instance.data["devices"]["trigger"][1]["onlineStatus"] = True
+        await self.settle(instance, (("trigger-one", 1, 1), ("trigger-two", 1, 1)))
+        self.assertIs(instance.gritlock_state, True)
+        await instance._async_update_data()
+        api.collections["trigger"][1]["onlineStatus"] = True
+        await instance._async_update_data()
+        self.assertIsNone(instance.gritlock_state)
+
+    async def test_offline_startup_report_cannot_replace_online_seed(self):
+        instance, api = self.offline_shop()
+        instance.data["devices"]["trigger"][1]["onlineStatus"] = True
+        instance._begin_gritlock_startup_snapshot()
+        self.assertTrue(instance.handle_mqtt_message(
+            "hub-expected", "trigger", "trigger-two", "sts", {"gls": 0}
+        ))
+        await instance._async_update_data()
+        snapshot = instance._gritlock_startup_snapshot
+        instance._settle_gritlock_startup_snapshot(snapshot, now=snapshot.deadline_monotonic)
+        self.assertIs(instance.gritlock_state, True)
+
     async def test_all_offline_cannot_confirm_or_seed(self):
         instance, api = self.offline_shop()
         api.collections["trigger"][0]["onlineStatus"] = False

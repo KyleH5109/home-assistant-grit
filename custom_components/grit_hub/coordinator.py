@@ -2182,6 +2182,8 @@ class GritHubCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             )
         )
         if usable and not current:
+            # Wait for another report or the deadline, not a zero-delay retry.
+            snapshot.last_received_monotonic = None
             return False
         if usable and current.issubset(snapshot.observations):
             participants = current
@@ -3188,9 +3190,23 @@ class GritHubCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 for tid in self._gritlock_status_snapshot.keys() - participants:
                     if self._gritlock_status_snapshot[tid].receive_sequence <= reports_before_poll:
                         del self._gritlock_status_snapshot[tid]
+                startup = self._gritlock_startup_snapshot
+                if startup is not None:
+                    for trigger in data["devices"]["trigger"]:
+                        if trigger.get("onlineStatus") is not False:
+                            continue
+                        tid = _telemetry_identifier(trigger)
+                        if tid in startup.observations and startup.observations[tid][1] <= reports_before_poll:
+                            del startup.observations[tid]
+                    if not startup.observations:
+                        startup.last_received_monotonic = None
+                # A previously unanimous observation may include a Trigger
+                # that went offline and has now rejoined with a different state.
+                prior, known = self._rest_gritlock_participants(previous_devices)
                 previous = self.gritlock_participating_trigger_ids
                 if (
                     not participants
+                    or (known and not participants.issubset(prior))
                     or not participants.issubset(previous)
                     or (
                         self.gritlock_evidence_source == _GRITLOCK_SOURCE_DISAGREEMENT
