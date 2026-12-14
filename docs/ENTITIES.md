@@ -197,11 +197,12 @@ trigger, and extender devices.
 
 Software Branch, device Status, MQTT RSSI and carbon dioxide appear when a
 value first arrives. On upgrade to v0.3.4, the integration checks for a
-complete Hub inventory and an active MQTT connection before removing old
-registrations for these optional sensors if they are still waiting for data.
+complete Hub inventory and an active MQTT connection before hiding old
+entries for these optional sensors if they are still waiting for data.
 It skips disabled or hidden entries and those with a custom name, icon, area
-or label. Home Assistant restores the previous entity ID when a late reading
-arrives if the ID is still available. Routine reloads skip this cleanup.
+or label. Hidden entries remain in the registry so their entity IDs stay
+reserved for existing automations. A reading makes an integration-hidden
+entry visible again, even after a restart. Routine reloads skip this cleanup.
 Devices link to their Hub and show the firmware version when reported.
 If devices of different types share a name, the integration adds their type
 to the display name. Existing entity IDs with a numeric suffix stay intact.

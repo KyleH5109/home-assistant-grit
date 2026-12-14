@@ -38,6 +38,10 @@ class DeviceInfo(dict):
 class CoordinatorEntity:
     """CoordinatorEntity stand-in with Home Assistant-like availability."""
 
+    @property
+    def unique_id(self):
+        return self._attr_unique_id
+
     def __init__(self, coordinator: Any) -> None:
         self.coordinator = coordinator
 
@@ -224,6 +228,9 @@ def _install_home_assistant_stubs() -> None:
     device_registry = types.ModuleType("homeassistant.helpers.device_registry")
     device_registry.DeviceInfo = DeviceInfo
     entity_registry = types.ModuleType("homeassistant.helpers.entity_registry")
+    entity_registry.async_get = lambda hass: types.SimpleNamespace(
+        async_get_entity_id=lambda *args: None
+    )
     update_coordinator = types.ModuleType(
         "homeassistant.helpers.update_coordinator"
     )
@@ -1980,7 +1987,8 @@ class EntityMqttTests(unittest.TestCase):
             self.loop.run_until_complete(
                 SENSOR_MODULE.async_setup_entry(self.hass, self.entry, lambda sensors: None)
             )
-        registry.async_get.assert_not_called()
+        registry.async_entries_for_config_entry.assert_not_called()
+        registry.async_get.return_value.async_update_entity.assert_not_called()
         self.hass.config_entries.async_update_entry.assert_not_called()
 
     def test_optional_sensors_wait_for_data_and_are_added_only_once(self):

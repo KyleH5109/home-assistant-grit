@@ -86,6 +86,15 @@ async def async_setup_entry(hass, entry, async_add_entities):
         ready = list(initial)
         for sensor in optional.copy():
             if sensor.native_value is not None:
+                # The first report can arrive on a later Home Assistant start.
+                registry = er.async_get(hass)
+                entity_id = registry.async_get_entity_id("sensor", DOMAIN, sensor.unique_id)
+                if entity_id and (saved := registry.async_get(entity_id)):
+                    if (
+                        saved.config_entry_id == entry.entry_id
+                        and saved.hidden_by is er.RegistryEntryHider.INTEGRATION
+                    ):
+                        registry.async_update_entity(entity_id, hidden_by=None)
                 optional.remove(sensor)
                 ready.append(sensor)
         if ready:
@@ -96,8 +105,7 @@ async def async_setup_entry(hass, entry, async_add_entities):
         entry.async_on_unload(coordinator.async_add_listener(add_reported_sensors))
 
     # Older versions registered optional diagnostics before seeing a report.
-    # Only match pending sensors for this entry's discovered inventory. HA
-    # retains removed registry identities for late reports with the same UID.
+    # Keep their IDs reserved for automations while waiting for a first report.
     if (
         entry.minor_version == 1
         and coordinator.hub_data
@@ -115,7 +123,9 @@ async def async_setup_entry(hass, entry, async_add_entities):
                 and saved.hidden_by is None
                 and not (saved.name or saved.icon or saved.area_id or saved.labels)
             ):
-                registry.async_remove(saved.entity_id)
+                registry.async_update_entity(
+                    saved.entity_id, hidden_by=er.RegistryEntryHider.INTEGRATION
+                )
         hass.config_entries.async_update_entry(entry, minor_version=2)
 
 

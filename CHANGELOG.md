@@ -11,8 +11,8 @@ versioning for public releases.
   alongside the numeric mesh report.
 - Show the same firmware version on the sensor and device page, including
   when a device is offline and the Hub already knows its version.
-- Clean up old optional sensor entries that are still waiting for data
-  once on upgrade. A later reading brings the sensor back.
+- Hide old optional sensors with no reading once on upgrade. Keep their
+  entity IDs reserved and show them again when data arrives.
 - Group identical startup warnings during a minute of reconnect attempts.
   Changed lists of missing devices still appear immediately.
 

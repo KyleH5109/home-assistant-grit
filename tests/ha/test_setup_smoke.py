@@ -142,9 +142,9 @@ if os.environ.get("GRIT_HUB_HA_SMOKE") == "1":
             )
 
         prior = old_sensor(signal_uid, "existing_signal")
-        old_sensor(co2_id, "existing_co2")
-        old_sensor("grit_hub_software_branch", "old_branch")
-        old_sensor("grit_hub_airquality_air-one_status", "old_status")
+        co2 = old_sensor(co2_id, "existing_co2")
+        branch = old_sensor("grit_hub_software_branch", "old_branch")
+        status = old_sensor("grit_hub_airquality_air-one_status", "old_status")
         disabled = old_sensor(
             "grit_hub_pressure_pressure-one_status", "disabled_status",
             disabled_by=er.RegistryEntryDisabler.USER,
@@ -175,13 +175,17 @@ if os.environ.get("GRIT_HUB_HA_SMOKE") == "1":
             assert registry.async_get(renamed.entity_id).name == "Custom status"
             assert registry.async_get(hidden.entity_id).hidden_by is er.RegistryEntryHider.USER
             assert registry.async_get(unrelated.entity_id) is not None
-            assert registry.async_get(prior.entity_id) is None
+            for pending in (prior, co2, branch, status):
+                assert registry.async_get(pending.entity_id).hidden_by is er.RegistryEntryHider.INTEGRATION
+            competing = old_sensor("another_device_signal", "existing_signal")
+            assert competing.entity_id != prior.entity_id
 
             unique_ids = {
                 entity.unique_id
                 for entity in er.async_entries_for_config_entry(
                     registry, entry.entry_id
                 )
+                if not entity.hidden
             }
             assert f"grit_hub_gate_gate-one_locate" in unique_ids
             assert f"grit_hub_{entry.entry_id}_airquality_air-one_density25" in unique_ids
@@ -208,16 +212,23 @@ if os.environ.get("GRIT_HUB_HA_SMOKE") == "1":
                 mqtt._on_message(object(), None, report)
             await hass.async_block_till_done()
             assert registry.async_get(prior.entity_id).id == prior.id
+            assert not registry.async_get(prior.entity_id).hidden
             assert hass.states.get(prior.entity_id).state == "-62"
             assert hass.states.get(prior.entity_id).attributes["unit_of_measurement"] == "dBm"
             coordinator = entry.runtime_data.coordinator
+            coordinator.handle_mqtt_message(
+                _HUB_ID, "pressure", "pressure-one", "tel", {"rssi": -60}
+            )
             coordinator.handle_mqtt_message(_HUB_ID, "gate", "gate-one", "st", {"p": "50", "av": "1.2.1"})
             coordinator.handle_mqtt_message(_HUB_ID, "airquality", "air-one", "q", {"co2": 650})
             await hass.async_block_till_done()
             assert devices.async_get(gate.id).sw_version == "1.2.1"
+            assert registry.async_get(hidden.entity_id).hidden_by is er.RegistryEntryHider.USER
+            assert hass.states.get(hidden.entity_id).state == "-60"
             assert hass.states.get(firmware_id).state == "1.2.1"
             assert hass.states.get(cover_id).attributes["current_position"] == 0
             assert hass.states.get(registry.async_get_entity_id("sensor", DOMAIN, co2_id)).state == "650"
+            assert not registry.async_get(co2.entity_id).hidden
 
             locate_entity_id = registry.async_get_entity_id(
                 "button", DOMAIN, "grit_hub_gate_gate-one_locate"
@@ -246,5 +257,13 @@ if os.environ.get("GRIT_HUB_HA_SMOKE") == "1":
             assert entry.state is ConfigEntryState.LOADED
             assert registry.async_get(prior.entity_id).id == prior.id
             assert registry.async_get("sensor.existing_co2").unique_id == co2_id
+            assert not registry.async_get(prior.entity_id).hidden
+            assert registry.async_get(status.entity_id).hidden
+            coordinator = entry.runtime_data.coordinator
+            coordinator.data["devices"]["airquality"][0]["mode"] = "auto"
+            coordinator.async_update_listeners()
+            await hass.async_block_till_done()
+            assert not registry.async_get(status.entity_id).hidden
+            assert hass.states.get(status.entity_id).state == "auto"
             assert await hass.config_entries.async_unload(entry.entry_id)
             await hass.async_block_till_done()
