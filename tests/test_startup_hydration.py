@@ -70,6 +70,40 @@ class StartupHydrationTests(unittest.IsolatedAsyncioTestCase):
         if task is not None:
             await asyncio.wait_for(asyncio.shield(task), timeout=1)
 
+    async def test_repeated_reconnects_retry_but_do_not_repeat_identical_warnings(self):
+        instance, api = self.coordinator({
+            "gate": [{"id": "gate-one"}],
+            "trigger": [{"id": "trigger-one"}],
+        })
+
+        async def reconnect():
+            instance.set_mqtt_connected(False)
+            instance.set_mqtt_connected(True)
+            self.assertTrue(instance.start_state_reconciliation())
+            await self.wait_until_idle(instance)
+            await self.wait_for_gritlock_startup(instance)
+
+        with (
+            mock.patch.object(coordinator_module, "_RECONCILIATION_RESPONSE_TIMEOUT", 0),
+            mock.patch.object(coordinator_module, "_GRITLOCK_STARTUP_WINDOW", 0),
+            self.assertLogs(coordinator_module._LOGGER.name, "WARNING") as logs,
+        ):
+            await reconnect()
+            await reconnect()
+            self.assertEqual(api.telemetry_calls.count(("gate", "gate-one")), 2)
+            self.assertEqual(api.telemetry_calls.count(("trigger", "trigger-one")), 2)
+            first = "\n".join(logs.output)
+            self.assertEqual(first.count("reconciliation was incomplete"), 1)
+            self.assertEqual(first.count("GRITLock startup state hydration"), 1)
+            instance.data["devices"]["gate"].append({"id": "gate-two"})
+            await reconnect()
+            self.assertIn("gate #2", logs.output[-1])
+            with mock.patch.object(coordinator_module, "_STARTUP_WARNING_INTERVAL", 0):
+                await reconnect()
+            combined = "\n".join(logs.output)
+            self.assertEqual(combined.count("reconciliation was incomplete"), 3)
+            self.assertEqual(combined.count("GRITLock startup state hydration"), 2)
+
     async def test_request_waits_for_readiness_and_gate_sts_hydrates(self):
         devices = coordinator_tests._device_map()
         devices["rfid"] = []

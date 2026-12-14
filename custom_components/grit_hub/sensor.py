@@ -6,6 +6,7 @@ from datetime import datetime
 from homeassistant.components.sensor import SensorDeviceClass, SensorEntity, SensorStateClass
 from homeassistant.const import EntityCategory
 from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import entity_registry as er
 
 from .api import obj_id
 from .const import DEVICE_TYPES, DOMAIN, SENSOR_DEVICE_TYPES
@@ -93,6 +94,29 @@ async def async_setup_entry(hass, entry, async_add_entities):
     add_reported_sensors(entities)
     if optional:
         entry.async_on_unload(coordinator.async_add_listener(add_reported_sensors))
+
+    # Older versions registered optional diagnostics before seeing a report.
+    # Only match pending sensors for this entry's discovered inventory. HA
+    # retains removed registry identities for late reports with the same UID.
+    if (
+        entry.minor_version == 1
+        and coordinator.hub_data
+        and coordinator.mqtt_connected
+        and coordinator.last_complete_inventory is not None
+    ):
+        pending = {sensor.unique_id for sensor in optional}
+        registry = er.async_get(hass)
+        for saved in er.async_entries_for_config_entry(registry, entry.entry_id):
+            if (
+                saved.domain == "sensor"
+                and saved.platform == DOMAIN
+                and saved.unique_id in pending
+                and saved.disabled_by is None
+                and saved.hidden_by is None
+                and not (saved.name or saved.icon or saved.area_id or saved.labels)
+            ):
+                registry.async_remove(saved.entity_id)
+        hass.config_entries.async_update_entry(entry, minor_version=2)
 
 
 class GritHubStatusSensor(GritHubEntity, SensorEntity):
@@ -238,8 +262,7 @@ class GritHubMqttFirmwareSensor(GritHubEntity, SensorEntity):
 
     @property
     def native_value(self):
-        value = self.mqtt_state.get("firmware_version")
-        return value if isinstance(value, str) else None
+        return self.firmware_version
 
     def _handle_coordinator_update(self) -> None:
         """Keep the device page current when firmware arrives after setup."""

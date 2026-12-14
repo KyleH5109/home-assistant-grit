@@ -411,6 +411,7 @@ class GritHubConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     """Configure GRIT REST and discover bounded MQTT settings."""
 
     VERSION = 1
+    MINOR_VERSION = 2
 
     def __init__(self) -> None:
         super().__init__()

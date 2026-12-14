@@ -43,8 +43,8 @@ class GritHubEntity(CoordinatorEntity):
                 info["via_device_id"] = self.coordinator.hub_device_id
             else:  # Home Assistant 2026.3 uses the parent identifier.
                 info["via_device"] = (DOMAIN, "hub")
-            firmware = self.mqtt_state.get("firmware_version") or self.current_device.get("version")
-            if isinstance(firmware, str):
+            firmware = self.firmware_version
+            if firmware is not None:
                 info["sw_version"] = firmware
             return DeviceInfo(**info)
         hub = self.hub_data
@@ -87,6 +87,14 @@ class GritHubEntity(CoordinatorEntity):
         """Return only the coordinator's sanitized per-device MQTT state."""
         state = self.current_device.get(MQTT_STATE_KEY)
         return state if isinstance(state, dict) else {}
+
+    @property
+    def firmware_version(self) -> str | None:
+        """Use the Hub inventory until the device reports its firmware."""
+        version = self.mqtt_state.get("firmware_version")
+        if not isinstance(version, str) or not version:
+            version = self.current_device.get("version")
+        return version if isinstance(version, str) and version else None
 
     @property
     def mqtt_online(self) -> bool | None:
