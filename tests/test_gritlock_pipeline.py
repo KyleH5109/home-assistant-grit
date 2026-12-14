@@ -534,6 +534,51 @@ class GritlockPipelineTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(instance.gritlock_state)
         self.assertEqual(instance.gritlock_evidence_source, "disagreement")
 
+    async def test_pre_poll_offline_report_does_not_block_next_command(self):
+        instance, api = self.offline_shop()
+        instance.data["devices"]["trigger"][1]["onlineStatus"] = True
+        await self.settle(instance, (("trigger-two", 1, 1),))
+        await instance._async_update_data()
+        api.command_hook = lambda locked: self.emit(
+            instance, (("trigger-one", 1, int(locked)),)
+        )
+        with (
+            mock.patch.object(coordinator_module, "_GRITLOCK_SETTLE_TIME", 0.001),
+            mock.patch.object(LOCK_MODULE, "HUB_CONFIRM_TIMEOUT", 0.25),
+        ):
+            await LOCK_MODULE.GritHubSystemLock(instance).async_lock()
+        self.assertEqual(instance.gritlock_participating_trigger_ids, {"trigger-one"})
+
+    async def test_offline_dissenter_allows_new_rest_seed(self):
+        instance, api = self.offline_shop()
+        instance.data["devices"]["trigger"][1]["onlineStatus"] = True
+        await self.settle(instance, (("trigger-one", 1, 1), ("trigger-two", 1, 0)))
+        self.assertIsNone(instance.gritlock_state)
+        await instance._async_update_data()
+        self.assertIs(instance.gritlock_state, True)
+        self.assertEqual(instance.gritlock_evidence_source, "rest_seed")
+
+    async def test_trigger_sensor_tracks_startup_status_and_respects_live(self):
+        instance, api = self.offline_shop()
+        sensor = entity_tests.BINARY_SENSOR_MODULE.GritHubTriggerLockSensor(
+            instance, "entry", instance.data["devices"]["trigger"][0]
+        )
+        def status(locked):
+            self.assertTrue(instance.handle_mqtt_message(
+                "hub-expected", "trigger", "trigger-one", "sts", {"gls": locked}
+            ))
+
+        with mock.patch.object(coordinator_module, "_GRITLOCK_STARTUP_QUIET_TIME", 0.001):
+            status(0)
+            await asyncio.sleep(0.03)
+        self.assertIs(instance.gritlock_state, False)
+        self.assertIs(sensor.is_on, True)
+        status(1)
+        self.assertIs(sensor.is_on, False)
+        await self.settle(instance, (("trigger-one", 1, 0),))
+        status(1)
+        self.assertIs(sensor.is_on, True)
+
     async def test_all_offline_cannot_confirm_or_seed(self):
         instance, api = self.offline_shop()
         api.collections["trigger"][0]["onlineStatus"] = False

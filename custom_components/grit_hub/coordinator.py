@@ -626,6 +626,7 @@ class GritHubCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._refresh_sequence = 0
         self._hub_update_sequence = 0
         self._gritlock_update_sequence = 0
+        self._trigger_poll_boundary = 0
         self._gritlock_state_observation: (
             _GritlockStateObservation | None
         ) = None
@@ -1831,7 +1832,10 @@ class GritHubCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             if observation.explicitly_participating
         )
         rest_participants, rest_usable = self._rest_gritlock_participants(
-            reporters=frozenset(burst.observations)
+            reporters=frozenset(
+                tid for tid, obs in burst.observations.items()
+                if obs.receive_sequence > self._trigger_poll_boundary
+            )
         )
         if rest_usable:
             if not rest_participants:
@@ -2172,7 +2176,10 @@ class GritHubCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             return False
 
         current, usable = self._rest_gritlock_participants(
-            reporters=frozenset(snapshot.observations)
+            reporters=frozenset(
+                tid for tid, (_, sequence) in snapshot.observations.items()
+                if sequence > self._trigger_poll_boundary
+            )
         )
         if usable and not current:
             return False
@@ -2245,6 +2252,12 @@ class GritHubCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
         snapshot.observations[device_id] = (locked, receive_sequence)
         snapshot.last_received_monotonic = time.monotonic()
+        self._trigger_lock_reports[device_id] = _GritlockObservation(
+            explicitly_participating=None,
+            locked=locked,
+            receive_sequence=receive_sequence,
+            received_monotonic=snapshot.last_received_monotonic,
+        )
         snapshot.updated.set()
         return True
 
@@ -2957,6 +2970,7 @@ class GritHubCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         ):
             return True
 
+        self._trigger_lock_reports[trigger_id] = self._gritlock_status_snapshot[trigger_id]
         rest_participants, rest_usable = self._rest_gritlock_participants(
             reporters=frozenset(self._gritlock_status_snapshot)
         )
@@ -3168,13 +3182,22 @@ class GritHubCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 if report.receive_sequence > reports_before_poll and tid in participants
             }
             if usable:
+                # Select fresh returning reporters at settle time. A partial
+                # burst may predate this poll and must remain immutable.
+                self._trigger_poll_boundary = reports_before_poll
                 for tid in self._gritlock_status_snapshot.keys() - participants:
-                    del self._gritlock_status_snapshot[tid]
-            if usable and (
-                not participants
-                or not participants.issubset(self.gritlock_participating_trigger_ids)
-            ):
-                self._gritlock_state_observation = None
+                    if self._gritlock_status_snapshot[tid].receive_sequence <= reports_before_poll:
+                        del self._gritlock_status_snapshot[tid]
+                previous = self.gritlock_participating_trigger_ids
+                if (
+                    not participants
+                    or not participants.issubset(previous)
+                    or (
+                        self.gritlock_evidence_source == _GRITLOCK_SOURCE_DISAGREEMENT
+                        and participants != previous
+                    )
+                ):
+                    self._gritlock_state_observation = None
             # Seed only from a successful trigger inventory read.
             self._maybe_seed_gritlock_state_from_rest(devices=data["devices"])
             # Assign before re-settle so participation uses the latest
