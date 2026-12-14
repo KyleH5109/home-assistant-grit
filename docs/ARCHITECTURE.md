@@ -103,6 +103,10 @@ gate, RFID reader, and eligible GRITLock trigger, with no MQTT publish and no
 device command. Gates retain an exact response boundary for fresh `/sts` or
 `/tel`; `/req-tel` is a request marker and never gate state. Per-target gate
 waits, the overall pass, target count, and request concurrency are bounded.
+During repeated reconnects, the coordinator logs identical incomplete
+reconciliation and GRITLock startup warnings once per minute per entry.
+Changed reconciliation details appear immediately. Every reconnect still
+starts the normal refresh.
 
 GRITLock collection opens synchronously with the ready MQTT connection, before
 the asynchronous refresh pass can send a request. Trigger refreshes are

@@ -131,16 +131,17 @@ class DocumentationTests(unittest.TestCase):
             ROOT / "docs/RELEASE_CHECKLIST_v0.1.2.md"
         ).read_text(encoding="utf-8")
 
-        self.assertEqual(manifest["version"], "0.3.3")
+        self.assertEqual(manifest["version"], "0.3.4")
         self.assertEqual(manifest["iot_class"], "local_push")
         self.assertEqual(manifest["requirements"], ["paho-mqtt>=2.1.0,<3"])
         self.assertIn(
-            "`v0.3.3` is the current release",
+            f"This source targets `v{manifest['version']}`",
             readme_flat,
         )
-        self.assertIn("releases/tag/v0.3.3", readme)
+        self.assertIn("home-assistant-grit/releases/latest", readme)
         self.assertIn("remains a HACS Custom Repository", readme_flat)
 
+        self.assertIn("## 0.3.4 — 2026-12-14", changelog)
         self.assertIn("## 0.3.3 — 2026-12-13", changelog)
         self.assertIn("## 0.3.2 — 2026-11-28", changelog)
         self.assertIn("## 0.3.1 — 2026-11-27", changelog)
