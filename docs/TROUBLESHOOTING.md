@@ -67,6 +67,14 @@ Both the initial REST refresh and MQTT readiness must succeed. Home Assistant
 will retry setup rather than load a partial runtime. Check the API and broker
 paths independently; do not disable TLS verification as a permanent workaround.
 
+## Incomplete device state at startup
+
+If a telemetry request fails or a gate does not answer in time, the warning
+identifies its position in the Hub's inventory for that device type. For
+example, `gate #2` means the second item returned by `GET /api/gate` during
+that refresh. The warning omits device names and IDs. A later report can
+still populate the state.
+
 ## Gate is Unknown or does not confirm
 
 Gate state requires authoritative MQTT. Confirm the MQTT Connection diagnostic

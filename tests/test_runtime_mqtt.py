@@ -310,6 +310,7 @@ def _install_stubs(package_name: str) -> None:
         lambda *_args, **_kwargs: None
     )
     device_registry.DeviceEntry = object
+    device_registry.async_get = lambda _hass: mock.Mock()
 
     entity_registry.async_get = _async_get
     entity_registry.async_entries_for_config_entry = (

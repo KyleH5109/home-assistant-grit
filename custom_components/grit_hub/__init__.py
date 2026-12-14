@@ -566,6 +566,11 @@ async def async_setup_entry(
             "runtime": runtime,
         }
         _remove_retired_button_entities(hass, entry)
+        # Platforms load concurrently. Register the Hub before any children.
+        coordinator.hub_device_id = dr.async_get(hass).async_get_or_create(
+            config_entry_id=entry.entry_id,
+            identifiers={(DOMAIN, "hub")},
+        ).id
         _async_update_repair_issues(
             hass,
             entry,

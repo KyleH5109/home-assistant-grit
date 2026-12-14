@@ -379,7 +379,7 @@ _DEVICE_STATE_FIELDS = (
     "locked",
     "isOn",
 )
-_DEVICE_BOOLEAN_FIELDS = ("gritLockEnabled", "gritLockState")
+_DEVICE_BOOLEAN_FIELDS = ("gritLockEnabled", "gritLockState", "onlineStatus")
 _MAX_DEVICE_TEXT_LENGTH = 128
 
 
@@ -440,10 +440,17 @@ def sanitize_device_data(
         if isinstance(raw, bool):
             sanitized[field] = raw
 
+    version = _bounded_device_text(value.get("version"))
+    if version is not None:
+        sanitized["version"] = version
+
+    if device_type == "gate":
+        for field in ("gateClosed", "gateOpen"):
+            endpoint = value.get(field)
+            if type(endpoint) is int and 0 <= endpoint <= 100:
+                sanitized[field] = endpoint
+
     if device_type == "airquality":
-        version = _bounded_device_text(value.get("version"))
-        if version is not None:
-            sanitized["version"] = version
         control_type = value.get("controlType")
         if control_type in {"inline", "ir", "rf"}:
             sanitized["controlType"] = control_type
@@ -456,9 +463,6 @@ def sanitize_device_data(
             sanitized["overrideOnTimer"] = minutes
 
     if device_type == "presence":
-        version = _bounded_device_text(value.get("version"))
-        if version is not None:
-            sanitized["version"] = version
         behavior = value.get("presenceBehavior")
         if type(behavior) is int and behavior in (0, 1, 2):
             sanitized["presenceBehavior"] = behavior

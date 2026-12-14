@@ -110,11 +110,17 @@ class GritHubDeviceMqttOnlineBinarySensor(GritHubEntity, BinarySensorEntity):
 
     @property
     def available(self) -> bool:
-        return self.mqtt_online is not None
+        return self.is_on is not None
 
     @property
     def is_on(self) -> bool | None:
-        return self.mqtt_online
+        online = self.mqtt_online
+        if online is not None or not self.coordinator.last_update_success:
+            return online
+        # A device unplugged before setup cannot send its own offline frame.
+        device = self.current_device_observation
+        reported = device.get("onlineStatus") if device else None
+        return reported if isinstance(reported, bool) else None
 
 
 class GritHubPresenceOccupiedBinarySensor(GritHubEntity, BinarySensorEntity):

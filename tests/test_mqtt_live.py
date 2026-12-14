@@ -759,6 +759,23 @@ class GritLiveMqttTests(unittest.TestCase):
         self.assertEqual(received, [])
         client.stop()
 
+    def test_only_device_telemetry_expands_compact_average_rssi(self) -> None:
+        received = []
+        fake = FakeClient()
+        client = self._new_client(lambda *args: received.append(args))
+        with self._paho_patch(FakeClientFactory([fake])):
+            self.assertTrue(client.start())
+        self.addCleanup(client.stop)
+        self._connect_and_acknowledge(fake)
+        topic = FABRICATED_TOPIC.replace("sts/detail", "tel")
+        packet = b'{"r":[85,43,62,78],"private":42}'
+        fake.on_message(fake, None, FakeMessage(packet, topic))
+        self.assertEqual(received[-1][-1], {"rssi": -62})
+        fake.on_message(fake, None, FakeMessage(packet, FABRICATED_TOPIC))
+        for invalid in (b'[85,43,true,78]', b'[85,43,121,78]', b'[85,43,62]'):
+            fake.on_message(fake, None, FakeMessage(b'{"r":' + invalid + b'}', topic))
+        self.assertEqual(len(received), 1)
+
     def test_payload_is_sanitized_before_callback_delivery(self) -> None:
         received: list[tuple[Any, ...]] = []
         fake = FakeClient()

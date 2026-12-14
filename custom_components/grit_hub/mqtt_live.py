@@ -734,6 +734,13 @@ class GritLiveMqtt:
         if not isinstance(payload, dict):
             _LOGGER.warning("GRIT MQTT message rejected: expected an object")
             return
+        if message_type == "tel" and "rssi" not in payload:
+            # Hub mesh telemetry encodes [min, max, average, p95] as magnitudes.
+            metrics = payload.get("r")
+            if isinstance(metrics, list) and len(metrics) == 4:
+                average = metrics[2]
+                if type(average) in (int, float) and 0 <= average <= 120:
+                    payload["rssi"] = -average
         payload = self._sanitize_payload(payload)
         if not payload:
             _LOGGER.debug(

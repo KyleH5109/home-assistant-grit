@@ -26,13 +26,19 @@ async def async_setup_entry(hass, entry, async_add_entities):
     async_add_entities(entities)
 
 
-def _bounded_position(value):
-    """Return a Home Assistant cover position without coercing text or bools."""
+def _bounded_position(value, device):
+    """Scale a live servo observation across the gate's calibrated travel."""
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
-    if not math.isfinite(value) or not 0 <= value <= 100:
+    if not 0 <= value <= 100 or not math.isfinite(value):
         return None
-    return round(value)
+    closed = device.get("gateClosed")
+    opened = device.get("gateOpen")
+    if closed is None and opened is None:
+        return round(value)
+    if closed is None or opened is None or opened == closed:
+        return None
+    return max(0, min(100, round(100 * (value - closed) / (opened - closed))))
 
 
 class GritHubGateCover(GritHubEntity, CoverEntity):
@@ -54,7 +60,7 @@ class GritHubGateCover(GritHubEntity, CoverEntity):
     def current_cover_position(self):
         mqtt_state = self.mqtt_state
         if "position" in mqtt_state:
-            return _bounded_position(mqtt_state["position"])
+            return _bounded_position(mqtt_state["position"], self.current_device)
         return None
 
     @property

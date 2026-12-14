@@ -473,7 +473,8 @@ def _preserve_mqtt_state(
 
 
 def _payload_state(
-    device_type: str, message_type: str, payload: dict[str, Any]
+    device_type: str, message_type: str, payload: dict[str, Any],
+    *, device: dict[str, Any] | None = None,
 ) -> dict[str, Any] | None:
     """Extract only explicitly allowed fields from one decoded MQTT object."""
     updates: dict[str, Any] = {}
@@ -505,7 +506,12 @@ def _payload_state(
         if open_state is not _INVALID:
             updates["open"] = open_state
         elif position is not _INVALID:
-            if position >= 75:
+            closed = device.get("gateClosed") if device else None
+            opened = device.get("gateOpen") if device else None
+            if closed is not None and opened is not None and closed != opened:
+                # Match the Hub's nearest-endpoint inference in either direction.
+                updates["open"] = abs(position - opened) < abs(position - closed)
+            elif position >= 75:
                 updates["open"] = True
             elif position <= 65:
                 updates["open"] = False
@@ -608,6 +614,7 @@ class GritHubCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             update_interval=timedelta(seconds=scan_interval),
         )
         self.api = api
+        self.hub_device_id: str | None = None
         self._mqtt_connected = False
         self._mqtt_connection_generation = 0
         self._mqtt_receive_sequence = 0
@@ -2350,8 +2357,7 @@ class GritHubCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
     async def _async_reconciliation_loop(self) -> None:
         current_task = asyncio.current_task()
-        ran_pass = False
-        reconciled = True
+        incomplete = None
         try:
             for _ in range(_RECONCILIATION_MAX_PASSES):
                 if (
@@ -2359,14 +2365,13 @@ class GritHubCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     or not self._mqtt_connected
                 ):
                     break
-                ran_pass = True
                 self._reconcile_again = False
-                reconciled = await self._async_request_device_telemetry()
+                incomplete = await self._async_request_device_telemetry()
                 if not self._reconcile_again:
                     break
-            if ran_pass and not reconciled:
+            if incomplete:
                 _LOGGER.warning(
-                    "GRIT device state reconciliation was incomplete"
+                    "GRIT device state reconciliation was incomplete (%s)", incomplete
                 )
             self._reconcile_again = False
         except asyncio.CancelledError:
@@ -2385,14 +2390,15 @@ class GritHubCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 if restart:
                     self.start_state_reconciliation()
 
-    async def _async_request_device_telemetry(self) -> bool:
-        """Request and await fresh startup state for supported devices."""
+    async def _async_request_device_telemetry(self) -> str | None:
+        """Return a redacted summary of missing startup data, if any."""
         data = self.data if isinstance(self.data, dict) else {}
         devices = data.get("devices")
         if not isinstance(devices, dict):
-            return False
+            return "inventory unavailable"
 
         targets: list[tuple[str, str]] = []
+        labels: dict[tuple[str, str], str] = {}
         inventory_incomplete = False
         expected_triggers = frozenset[str]()
         for device_type in _STARTUP_TELEMETRY_DEVICE_TYPES:
@@ -2430,6 +2436,10 @@ class GritHubCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     if identifier in expected_triggers
                 ]
             targets.extend((device_type, identifier) for identifier in unique)
+            # Use one-based Hub inventory order. Keep names and IDs out of logs.
+            for number, identifier in enumerate(identifiers, 1):
+                if identifier is not None:
+                    labels[device_type, identifier] = f"{device_type} #{number}"
 
         truncated = len(targets) > _RECONCILIATION_MAX_TARGETS
         targets = targets[:_RECONCILIATION_MAX_TARGETS]
@@ -2489,10 +2499,15 @@ class GritHubCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 timeout=_RECONCILIATION_PASS_TIMEOUT,
             )
         except asyncio.TimeoutError:
-            return False
+            return "telemetry pass timed out"
         finally:
             self._clear_startup_hydration(session)
-        return not truncated and not inventory_incomplete and all(results)
+        missing = [labels[target] for target, ok in zip(targets, results) if not ok]
+        if truncated:
+            missing.append("target limit reached")
+        if inventory_incomplete:
+            missing.append("missing or duplicate inventory IDs")
+        return ", ".join(missing) or None
 
     async def _async_request_target_telemetry(
         self,
@@ -3251,8 +3266,9 @@ class GritHubCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 self._wake_mqtt_state_waiters()
             return accepted
 
+        index, device = matches[0]
         updates = _payload_state(
-            device_type, normalized_message_type, payload
+            device_type, normalized_message_type, payload, device=device
         )
         if updates is None:
             if (
@@ -3298,7 +3314,6 @@ class GritHubCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             )
             return False
 
-        index, device = matches[0]
         previous_state = (
             _sanitize_mqtt_state(device.get(MQTT_STATE_KEY)) or {}
         )

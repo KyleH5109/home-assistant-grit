@@ -25,12 +25,28 @@ class GritHubEntity(CoordinatorEntity):
     @property
     def device_info(self) -> DeviceInfo:
         if self.device_type and self._device_id != "hub":
-            return DeviceInfo(
-                identifiers={(DOMAIN, self.device_type, str(self._device_id))},
-                name=obj_name(self.device, self.device_type.title()),
-                manufacturer="GRIT Automation",
-                model=self.device_type,
-            )
+            name = obj_name(self.device, self.device_type.title())
+            if any(
+                obj_name(other, kind.title()).casefold() == name.casefold()
+                for kind, devices in self.coordinator.data.get("devices", {}).items()
+                if kind != self.device_type
+                for other in devices
+            ):
+                name = f"{name} ({self.device_type.title()})"
+            info = {
+                "identifiers": {(DOMAIN, self.device_type, str(self._device_id))},
+                "name": name,
+                "manufacturer": "GRIT Automation",
+                "model": self.device_type,
+            }
+            if "via_device_id" in DeviceInfo.__annotations__:
+                info["via_device_id"] = self.coordinator.hub_device_id
+            else:  # Home Assistant 2026.3 uses the parent identifier.
+                info["via_device"] = (DOMAIN, "hub")
+            firmware = self.mqtt_state.get("firmware_version") or self.current_device.get("version")
+            if isinstance(firmware, str):
+                info["sw_version"] = firmware
+            return DeviceInfo(**info)
         hub = self.hub_data
         name = hub.get("displayName") or hub.get("name") or "GRIT Hub"
         info: dict[str, Any] = {

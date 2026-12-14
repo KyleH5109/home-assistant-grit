@@ -5,6 +5,7 @@ from datetime import datetime
 
 from homeassistant.components.sensor import SensorDeviceClass, SensorEntity, SensorStateClass
 from homeassistant.const import EntityCategory
+from homeassistant.helpers import device_registry as dr
 
 from .api import obj_id
 from .const import DEVICE_TYPES, DOMAIN, SENSOR_DEVICE_TYPES
@@ -41,16 +42,17 @@ async def async_setup_entry(hass, entry, async_add_entities):
         GritHubDeviceCountSensor(coordinator),
         GritHubIpAddressSensor(coordinator),
         GritHubSoftwareVersionSensor(coordinator),
-        GritHubSoftwareBranchSensor(coordinator),
     ]
+    optional = [GritHubSoftwareBranchSensor(coordinator)]
     for dev_type in SENSOR_DEVICE_TYPES:
         for dev in coordinator.data.get("devices", {}).get(dev_type, []):
             if obj_id(dev) is not None:
-                entities.append(GritHubGenericDeviceSensor(coordinator, dev_type, dev))
+                optional.append(GritHubGenericDeviceSensor(coordinator, dev_type, dev))
                 for field, name, unit, device_class in ENVIRONMENTAL_SENSORS.get(
                     dev_type, ()
                 ):
-                    entities.append(
+                    destination = optional if field == "carbonDioxide" else entities
+                    destination.append(
                         GritHubMeasurementSensor(
                             coordinator,
                             entry.entry_id,
@@ -66,11 +68,9 @@ async def async_setup_entry(hass, entry, async_add_entities):
         for dev in coordinator.data.get("devices", {}).get(dev_type, []):
             if obj_id(dev) is None:
                 continue
+            optional.append(GritHubMqttRssiSensor(coordinator, entry.entry_id, dev_type, dev))
             entities.extend(
                 (
-                    GritHubMqttRssiSensor(
-                        coordinator, entry.entry_id, dev_type, dev
-                    ),
                     GritHubMqttFirmwareSensor(
                         coordinator, entry.entry_id, dev_type, dev
                     ),
@@ -79,7 +79,20 @@ async def async_setup_entry(hass, entry, async_add_entities):
                     ),
                 )
             )
-    async_add_entities(entities)
+    # The first device report often arrives after platform setup. Register
+    # each optional sensor once and keep its identity through later outages.
+    def add_reported_sensors(initial=()):
+        ready = list(initial)
+        for sensor in optional.copy():
+            if sensor.native_value is not None:
+                optional.remove(sensor)
+                ready.append(sensor)
+        if ready:
+            async_add_entities(ready)
+
+    add_reported_sensors(entities)
+    if optional:
+        entry.async_on_unload(coordinator.async_add_listener(add_reported_sensors))
 
 
 class GritHubStatusSensor(GritHubEntity, SensorEntity):
@@ -152,7 +165,7 @@ class GritHubGenericDeviceSensor(GritHubEntity, SensorEntity):
     @property
     def native_value(self):
         attributes = self.diagnostic_attributes
-        return attributes.get("status") or attributes.get("state") or attributes.get("mode") or "unknown"
+        return next((attributes[key] for key in ("status", "state", "mode") if key in attributes), None)
 
     @property
     def extra_state_attributes(self):
@@ -227,6 +240,13 @@ class GritHubMqttFirmwareSensor(GritHubEntity, SensorEntity):
     def native_value(self):
         value = self.mqtt_state.get("firmware_version")
         return value if isinstance(value, str) else None
+
+    def _handle_coordinator_update(self) -> None:
+        """Keep the device page current when firmware arrives after setup."""
+        version = self.native_value
+        if version and self.device_entry and self.device_entry.sw_version != version:
+            dr.async_get(self.hass).async_update_device(self.device_entry.id, sw_version=version)
+        super()._handle_coordinator_update()
 
     @property
     def available(self) -> bool:

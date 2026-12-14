@@ -140,6 +140,8 @@ class StartupHydrationTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn(coordinator_module.MQTT_STATE_KEY, second)
         combined = "\n".join(logs.output)
         self.assertEqual(combined.count("reconciliation was incomplete"), 1)
+        self.assertIn("gate #2", combined)
+        self.assertNotIn("gate #1", combined)
         for private_detail in ("gate-one", "gate-two", "grit/", "100"):
             self.assertNotIn(private_detail, combined)
 
