@@ -44,7 +44,10 @@ async def async_setup_entry(hass, entry, async_add_entities):
         GritHubIpAddressSensor(coordinator),
         GritHubSoftwareVersionSensor(coordinator),
     ]
-    optional = [GritHubSoftwareBranchSensor(coordinator)]
+    optional = [
+        GritHubSoftwareBranchSensor(coordinator),
+        GritHubAutomaticLockTimeSensor(coordinator, entry.entry_id),
+    ]
     for dev_type in SENSOR_DEVICE_TYPES:
         for dev in coordinator.data.get("devices", {}).get(dev_type, []):
             if obj_id(dev) is not None:
@@ -127,6 +130,27 @@ async def async_setup_entry(hass, entry, async_add_entities):
                     saved.entity_id, hidden_by=er.RegistryEntryHider.INTEGRATION
                 )
         hass.config_entries.async_update_entry(entry, minor_version=2)
+
+
+class GritHubAutomaticLockTimeSensor(GritHubEntity, SensorEntity):
+    _attr_name = "Automatic GRITLock Time"
+    _attr_icon = "mdi:clock-lock"
+
+    def __init__(self, coordinator, entry_id):
+        super().__init__(coordinator)
+        self._attr_unique_id = f"grit_hub_{entry_id}_automatic_gritlock_time"
+
+    @property
+    def native_value(self) -> str | None:
+        value = self.hub_data.get("automaticGritLockTime")
+        if not isinstance(value, str):
+            return None
+        for fmt in ("%H:%M:%S", "%H:%M"):
+            try:
+                return datetime.strptime(value, fmt).strftime("%H:%M")
+            except ValueError:
+                continue
+        return None
 
 
 class GritHubStatusSensor(GritHubEntity, SensorEntity):

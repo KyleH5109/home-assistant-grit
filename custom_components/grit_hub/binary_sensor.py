@@ -35,7 +35,51 @@ async def async_setup_entry(hass, entry, async_add_entities):
                             coordinator, entry.entry_id, dev
                         )
                     )
-    async_add_entities(entities)
+
+    # Enabled flags can change after setup. Register once per Trigger.
+    registered = set()
+
+    def add_trigger_locks(initial=()):
+        additions = list(initial)
+        for device in coordinator.data.get("devices", {}).get("trigger", []):
+            ident = obj_id(device)
+            if ident is None or ident in registered or device.get("gritLockEnabled") is not True:
+                continue
+            registered.add(ident)
+            additions.append(GritHubTriggerLockSensor(coordinator, entry.entry_id, device))
+        if additions:
+            async_add_entities(additions)
+
+    add_trigger_locks(entities)
+    entry.async_on_unload(coordinator.async_add_listener(add_trigger_locks))
+
+
+class GritHubTriggerLockSensor(GritHubEntity, BinarySensorEntity):
+    _attr_name = "GRITLock"
+    _attr_device_class = BinarySensorDeviceClass.LOCK
+
+    def __init__(self, coordinator, entry_id, device):
+        super().__init__(coordinator, "trigger", device)
+        self._attr_unique_id = f"grit_hub_{entry_id}_trigger_{obj_id(device)}_gritlock"
+
+    @property
+    def available(self) -> bool:
+        device = self.current_device_observation
+        return bool(
+            self.coordinator.last_update_success
+            and "trigger" not in self.coordinator.data.get("errors", {})
+            and device
+            and device.get("gritLockEnabled") is True
+            and device.get("onlineStatus") is True
+        )
+
+    @property
+    def is_on(self) -> bool | None:
+        # Home Assistant's lock binary sensor is on when unlocked.
+        if not self.available:
+            return None
+        locked = self.coordinator.trigger_lock_state(self.current_device_observation)
+        return not locked if isinstance(locked, bool) else None
 
 
 class GritHubOnlineBinarySensor(GritHubEntity, BinarySensorEntity):
