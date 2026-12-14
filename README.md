@@ -8,7 +8,7 @@ Bring GRIT Hub gates, RFiD readers, GRITLock, and connected equipment into Home 
 
 **[Install with HACS](#install-with-hacs) · [Supported entities](#what-you-get) · [Compatibility](docs/COMPATIBILITY.md) · [Troubleshooting](docs/TROUBLESHOOTING.md)**
 
-`v0.3.2` is the current release ([release notes](https://github.com/gritautomationinc/home-assistant-grit/releases/tag/v0.3.2)). This project remains a HACS Custom Repository; it is not listed in the default HACS catalogue.
+`v0.3.3` is the current release ([release notes](https://github.com/gritautomationinc/home-assistant-grit/releases/tag/v0.3.3)). This project remains a HACS Custom Repository. It is not listed in the default HACS catalogue.
 
 ## Install with HACS
 
