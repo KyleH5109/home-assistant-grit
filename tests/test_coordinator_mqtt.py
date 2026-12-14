@@ -2029,6 +2029,25 @@ class CoordinatorReconciliationTests(unittest.IsolatedAsyncioTestCase):
             [True, True],
         )
         self.assertEqual(api.telemetry_calls, [("gate", "device-gate")])
+    async def test_gate_deadline_releases_unshared_telemetry(self):
+        api = FakeApi()
+        api.telemetry_release = asyncio.Event()
+        instance = self.coordinator(api)
+        instance.set_mqtt_connected(True)
+        with self.assertRaises(TimeoutError):
+            async with asyncio.timeout(0.03):
+                await instance.async_confirm_device_state(
+                    "gate", "device-gate", True, after_sequence=0, timeout=5.0
+                )
+        await asyncio.sleep(0)
+        self.assertEqual(api.telemetry_calls, [("gate", "device-gate")])
+        self.assertEqual(api.telemetry_active, 0)
+        api.telemetry_release.set()
+        await instance.async_confirm_device_state(
+            "gate", "device-gate", True, after_sequence=0, timeout=0.02
+        )
+        self.assertEqual(len(api.telemetry_calls), 2)
+
     async def test_one_waiter_timeout_does_not_cancel_shared_telemetry(self):
         api = FakeApi()
         api.telemetry_entered = asyncio.Event()

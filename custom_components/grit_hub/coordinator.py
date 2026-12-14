@@ -2729,6 +2729,7 @@ class GritHubCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 await self._async_request_target_telemetry(
                     device_type,
                     normalized_id,
+                    cancel_if_unshared=device_type == "gate",
                 )
             while (
                 self._reconciliation_enabled
