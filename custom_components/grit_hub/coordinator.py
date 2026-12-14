@@ -2641,6 +2641,9 @@ class GritHubCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     cancel_if_unshared or not self._reconciliation_enabled
                 )
                 if cancelled and should_cancel and not task.done():
+                    # A retry can arrive before the done callback runs.
+                    if self._telemetry_request_tasks.get(key) is task:
+                        self._telemetry_request_tasks.pop(key)
                     task.cancel()
             else:
                 self._telemetry_request_waiters[key] = remaining

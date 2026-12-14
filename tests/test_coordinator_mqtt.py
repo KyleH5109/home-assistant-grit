@@ -2029,6 +2029,28 @@ class CoordinatorReconciliationTests(unittest.IsolatedAsyncioTestCase):
             [True, True],
         )
         self.assertEqual(api.telemetry_calls, [("gate", "device-gate")])
+    async def test_immediate_gate_retry_does_not_join_cancelling_request(self):
+        api = FakeApi()
+        api.telemetry_entered = asyncio.Event()
+        api.telemetry_release = asyncio.Event()
+        instance = self.coordinator(api)
+        instance.set_mqtt_connected(True)
+
+        async def request():
+            await instance._async_request_target_telemetry(
+                "gate", "device-gate", cancel_if_unshared=True
+            )
+
+        first = asyncio.create_task(request())
+        await asyncio.wait_for(api.telemetry_entered.wait(), timeout=1)
+        first.cancel()
+        retry = asyncio.create_task(request())
+        api.telemetry_release.set()
+        with self.assertRaises(asyncio.CancelledError):
+            await first
+        await asyncio.wait_for(retry, timeout=1)
+        self.assertEqual(len(api.telemetry_calls), 2)
+
     async def test_gate_deadline_releases_unshared_telemetry(self):
         api = FakeApi()
         api.telemetry_release = asyncio.Event()
