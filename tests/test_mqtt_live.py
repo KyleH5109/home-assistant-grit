@@ -780,6 +780,14 @@ class GritLiveMqttTests(unittest.TestCase):
         fake.on_message(fake, None, FakeMessage(direct, topic))
         self.assertEqual(received[-1][-1], {"rssi": -71})
 
+        # Gateway text is not a direct numeric reading. It must not mask the
+        # mesh average or give it ordering authority over the rest of the frame.
+        for invalid in (b'"-73"', b'null', b'true', b'8', b'-201', b'{}'):
+            with self.subTest(direct=invalid):
+                mixed = b'{"r":[85,43,62,78],"rssi":' + invalid + b',"p":50}'
+                fake.on_message(fake, None, FakeMessage(mixed, topic))
+                self.assertEqual(received[-1][-1], {"compact_rssi": -62, "p": 50})
+
     def test_payload_is_sanitized_before_callback_delivery(self) -> None:
         received: list[tuple[Any, ...]] = []
         fake = FakeClient()

@@ -38,6 +38,10 @@ class DeviceInfo(dict):
 class CoordinatorEntity:
     """CoordinatorEntity stand-in with Home Assistant-like availability."""
 
+    @property
+    def unique_id(self):
+        return self._attr_unique_id
+
     def __init__(self, coordinator: Any) -> None:
         self.coordinator = coordinator
 
@@ -223,6 +227,10 @@ def _install_home_assistant_stubs() -> None:
     exceptions.HomeAssistantError = HomeAssistantError
     device_registry = types.ModuleType("homeassistant.helpers.device_registry")
     device_registry.DeviceInfo = DeviceInfo
+    entity_registry = types.ModuleType("homeassistant.helpers.entity_registry")
+    entity_registry.async_get = lambda hass: types.SimpleNamespace(
+        async_get_entity_id=lambda *args: None
+    )
     update_coordinator = types.ModuleType(
         "homeassistant.helpers.update_coordinator"
     )
@@ -238,6 +246,7 @@ def _install_home_assistant_stubs() -> None:
     components.number = number
     components.lock = lock
     helpers.device_registry = device_registry
+    helpers.entity_registry = entity_registry
     helpers.update_coordinator = update_coordinator
 
     for module in (
@@ -254,6 +263,7 @@ def _install_home_assistant_stubs() -> None:
         const,
         exceptions,
         device_registry,
+        entity_registry,
         update_coordinator,
     ):
         sys.modules[module.__name__] = module
@@ -681,6 +691,7 @@ class FakeHass:
 
 class FakeEntry:
     entry_id = ENTRY_ID
+    minor_version = 2
 
     def async_on_unload(self, callback):
         self.cleanup = callback
@@ -1954,6 +1965,31 @@ class EntityMqttTests(unittest.TestCase):
 
         self.coordinator.mqtt_connected = False
         self.assertFalse(last_received.available)
+
+    def test_firmware_uses_inventory_until_live_version_arrives(self):
+        self.gate["version"] = "1.2.0"
+        self.coordinator.mqtt_connected = False
+        sensor = SENSOR_MODULE.GritHubMqttFirmwareSensor(
+            self.coordinator, ENTRY_ID, "gate", self.gate
+        )
+        self.assertTrue(sensor.available)
+        self.assertEqual(sensor.native_value, "1.2.0")
+        self.assertEqual(sensor.device_info["sw_version"], sensor.native_value)
+        self.gate[MQTT_STATE_KEY] = {"firmware_version": "1.2.1"}
+        self.assertEqual(sensor.native_value, "1.2.1")
+        self.assertEqual(sensor.device_info["sw_version"], sensor.native_value)
+
+    def test_incomplete_inventory_defers_legacy_sensor_cleanup(self):
+        self.entry.minor_version = 1
+        self.coordinator.last_complete_inventory = None
+        self.hass.config_entries = mock.Mock()
+        with mock.patch.object(SENSOR_MODULE, "er") as registry:
+            self.loop.run_until_complete(
+                SENSOR_MODULE.async_setup_entry(self.hass, self.entry, lambda sensors: None)
+            )
+        registry.async_entries_for_config_entry.assert_not_called()
+        registry.async_get.return_value.async_update_entity.assert_not_called()
+        self.hass.config_entries.async_update_entry.assert_not_called()
 
     def test_optional_sensors_wait_for_data_and_are_added_only_once(self):
         self.coordinator.hub_data.pop("branch")

@@ -196,8 +196,13 @@ created for air-quality, Temp/Humidity Sensors, presence, pressure, dustbin, mag
 trigger, and extender devices.
 
 Software Branch, device Status, MQTT RSSI and carbon dioxide appear when a
-value first arrives. Existing entity IDs stay the same. Home Assistant can
-retain previously registered entities as unavailable after an upgrade.
+value first arrives. On upgrade to v0.3.4, the integration checks for a
+complete Hub inventory and an active MQTT connection before hiding old
+entries for these optional sensors if they are still waiting for data.
+It skips disabled or hidden entries and those with a custom name, icon, area
+or label. Hidden entries remain in the registry so their entity IDs stay
+reserved for existing automations. A reading makes an integration-hidden
+entry visible again, even after a restart. Routine reloads skip this cleanup.
 Devices link to their Hub and show the firmware version when reported.
 If devices of different types share a name, the integration adds their type
 to the display name. Existing entity IDs with a numeric suffix stay intact.
@@ -223,9 +228,11 @@ Sensor-only AirGuard 4.1 and 5.1 units have no filter switch.
 Every uniquely discovered device may also receive these diagnostics when a
 supported value exists:
 
-- **MQTT RSSI** — signal strength in dBm from a direct reading or the average
-  in a compact mesh telemetry report.
-- **MQTT Firmware** — bounded firmware text;
+- **MQTT RSSI** shows signal strength in dBm. A numeric reading takes
+  precedence. When the gateway supplies text, the sensor uses the average
+  from the device's compact telemetry report.
+- **MQTT Firmware** uses the Hub inventory version until a live firmware
+  report arrives, matching the device page.
 - **MQTT Last Received** — UTC timestamp of the last accepted device MQTT
   message for that device. Every accepted device message updates it. While MQTT
   is connected the entity stays available; a missing value means never seen

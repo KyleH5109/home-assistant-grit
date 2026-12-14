@@ -3,6 +3,19 @@
 All notable project changes are recorded here. This project uses semantic
 versioning for public releases.
 
+## 0.3.4 — 2026-12-14
+
+### Fixed
+
+- Show the device's signal average when the gateway includes a text RSSI
+  alongside the numeric mesh report.
+- Show the same firmware version on the sensor and device page, including
+  when a device is offline and the Hub already knows its version.
+- Hide old optional sensors with no reading once on upgrade. Keep their
+  entity IDs reserved and show them again when data arrives.
+- Group identical startup warnings during a minute of reconnect attempts.
+  Changed lists of missing devices still appear immediately.
+
 ## 0.3.3 — 2026-12-13
 
 ### Fixed

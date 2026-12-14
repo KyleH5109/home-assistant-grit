@@ -735,7 +735,13 @@ class GritLiveMqtt:
             _LOGGER.warning("GRIT MQTT message rejected: expected an object")
             return
         sanitized = self._sanitize_payload(payload)
-        if message_type == "tel" and "rssi" not in payload:
+        direct = sanitized.get("rssi")
+        if message_type == "tel" and not (
+            type(direct) in (int, float) and -200 <= direct <= 0
+        ):
+            # A gateway can attach its own RSSI as text. It must not mask
+            # the device average or mark this as a direct signal update.
+            sanitized.pop("rssi", None)
             # Hub mesh telemetry encodes [min, max, average, p95] as magnitudes.
             metrics = payload.get("r")
             if isinstance(metrics, list) and len(metrics) == 4:

@@ -110,6 +110,7 @@ _MAX_CONFIRM_TIMEOUT = REST_DISCOVERY_TIMEOUT * 6
 _GRITLOCK_SETTLE_TIME = 0.25
 _MAX_GRITLOCK_OBSERVATIONS = 64
 _GRITLOCK_STARTUP_WINDOW = _RECONCILIATION_RESPONSE_TIMEOUT
+_STARTUP_WARNING_INTERVAL = 60.0
 _GRITLOCK_STARTUP_QUIET_TIME = _GRITLOCK_SETTLE_TIME
 _MAX_MQTT_STATE_WAITERS = 64
 
@@ -634,6 +635,7 @@ class GritHubCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._reconciliation_task: asyncio.Task[None] | None = None
         self._reconcile_again = False
         self._reconciliation_enabled = True
+        self._startup_warnings: dict[str, tuple[str, float]] = {}
         self._startup_hydration: _StartupHydration | None = None
         self._gritlock_startup_snapshot: (
             _GritlockStartupSnapshot | None
@@ -2275,9 +2277,25 @@ class GritHubCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 == self._mqtt_connection_generation
                 and self.gritlock_state is None
             ):
-                _LOGGER.warning(
+                self._warn_incomplete_startup(
                     "GRITLock startup state hydration was incomplete"
                 )
+
+    def _warn_incomplete_startup(self, message: str, detail: str = "") -> None:
+        """Keep the latest summary per warning across a short reconnect burst."""
+        now = time.monotonic()
+        previous = self._startup_warnings.get(message)
+        if (
+            previous
+            and previous[0] == detail
+            and now - previous[1] < _STARTUP_WARNING_INTERVAL
+        ):
+            return
+        self._startup_warnings[message] = (detail, now)
+        if detail:
+            _LOGGER.warning("%s (%s)", message, detail)
+        else:
+            _LOGGER.warning(message)
 
     def set_mqtt_connected(self, connected: bool) -> bool:
         """Update broker state on the event loop and notify once per change."""
@@ -2379,8 +2397,8 @@ class GritHubCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 if not self._reconcile_again:
                     break
             if incomplete:
-                _LOGGER.warning(
-                    "GRIT device state reconciliation was incomplete (%s)", incomplete
+                self._warn_incomplete_startup(
+                    "GRIT device state reconciliation was incomplete", incomplete
                 )
             self._reconcile_again = False
         except asyncio.CancelledError:

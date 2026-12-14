@@ -13,6 +13,7 @@ if os.environ.get("GRIT_HUB_HA_SMOKE") == "1":
     from aiohttp import web
     import pytest
     from pytest_homeassistant.common import MockConfigEntry
+    from types import SimpleNamespace
     from unittest.mock import patch
 
     from homeassistant.config_entries import ConfigEntryState
@@ -112,6 +113,7 @@ if os.environ.get("GRIT_HUB_HA_SMOKE") == "1":
 
         entry = MockConfigEntry(
             domain=DOMAIN,
+            minor_version=1,
             title="GRIT Hub",
             data={
                 CONF_BASE_URL: base_url,
@@ -128,6 +130,32 @@ if os.environ.get("GRIT_HUB_HA_SMOKE") == "1":
             },
         )
         entry.add_to_hass(hass)
+        registry = er.async_get(hass)
+        signal_uid = f"grit_hub_{entry.entry_id}_gate_gate-one_mqtt_rssi"
+        firmware_uid = f"grit_hub_{entry.entry_id}_gate_gate-one_mqtt_firmware"
+        co2_id = f"grit_hub_{entry.entry_id}_airquality_air-one_carbonDioxide"
+
+        def old_sensor(uid, object_id, **kwargs):
+            return registry.async_get_or_create(
+                "sensor", DOMAIN, uid, suggested_object_id=object_id,
+                config_entry=entry, **kwargs,
+            )
+
+        prior = old_sensor(signal_uid, "existing_signal")
+        co2 = old_sensor(co2_id, "existing_co2")
+        branch = old_sensor("grit_hub_software_branch", "old_branch")
+        status = old_sensor("grit_hub_airquality_air-one_status", "old_status")
+        disabled = old_sensor(
+            "grit_hub_pressure_pressure-one_status", "disabled_status",
+            disabled_by=er.RegistryEntryDisabler.USER,
+        )
+        renamed = old_sensor("grit_hub_climate_climate-one_status", "renamed_status")
+        registry.async_update_entity(renamed.entity_id, name="Custom status")
+        hidden = old_sensor(
+            f"grit_hub_{entry.entry_id}_pressure_pressure-one_mqtt_rssi",
+            "hidden_signal", hidden_by=er.RegistryEntryHider.USER,
+        )
+        unrelated = old_sensor("grit_hub_unrelated_status", "keep_this")
 
         with (
             patch(
@@ -142,13 +170,22 @@ if os.environ.get("GRIT_HUB_HA_SMOKE") == "1":
             assert await hass.config_entries.async_setup(entry.entry_id)
             await hass.async_block_till_done()
             assert entry.state is ConfigEntryState.LOADED
+            assert entry.minor_version == 2
+            assert registry.async_get(disabled.entity_id).disabled_by is er.RegistryEntryDisabler.USER
+            assert registry.async_get(renamed.entity_id).name == "Custom status"
+            assert registry.async_get(hidden.entity_id).hidden_by is er.RegistryEntryHider.USER
+            assert registry.async_get(unrelated.entity_id) is not None
+            for pending in (prior, co2, branch, status):
+                assert registry.async_get(pending.entity_id).hidden_by is er.RegistryEntryHider.INTEGRATION
+            competing = old_sensor("another_device_signal", "existing_signal")
+            assert competing.entity_id != prior.entity_id
 
-            registry = er.async_get(hass)
             unique_ids = {
                 entity.unique_id
                 for entity in er.async_entries_for_config_entry(
                     registry, entry.entry_id
                 )
+                if not entity.hidden
             }
             assert f"grit_hub_gate_gate-one_locate" in unique_ids
             assert f"grit_hub_{entry.entry_id}_airquality_air-one_density25" in unique_ids
@@ -156,7 +193,6 @@ if os.environ.get("GRIT_HUB_HA_SMOKE") == "1":
             assert f"grit_hub_{entry.entry_id}_climate_climate-one_temperature" in unique_ids
             assert "grit_hub_software_branch" not in unique_ids
             assert "grit_hub_airquality_air-one_status" not in unique_ids
-            co2_id = f"grit_hub_{entry.entry_id}_airquality_air-one_carbonDioxide"
             assert co2_id not in unique_ids
             devices = dr.async_get(hass)
             cover_id = registry.async_get_entity_id("cover", DOMAIN, "grit_hub_gate_gate-one")
@@ -165,13 +201,34 @@ if os.environ.get("GRIT_HUB_HA_SMOKE") == "1":
             hub = devices.async_get(registry.async_get(hub_id).device_id)
             assert gate and hub and gate.via_device_id == hub.id
             assert gate.sw_version == "1.2.0"
+            firmware_id = registry.async_get_entity_id("sensor", DOMAIN, firmware_uid)
+            assert hass.states.get(firmware_id).state == "1.2.0"
+            mqtt = entry.runtime_data.mqtt
+            report = SimpleNamespace(
+                topic=f"grit/{_HUB_ID}/gate/gate-one/tel",
+                payload=b'{"r":[85,43,62,78],"rssi":"-73","up":5400}',
+            )
+            with patch.object(mqtt.__class__, "_client_is_connected", return_value=True):
+                mqtt._on_message(object(), None, report)
+            await hass.async_block_till_done()
+            assert registry.async_get(prior.entity_id).id == prior.id
+            assert not registry.async_get(prior.entity_id).hidden
+            assert hass.states.get(prior.entity_id).state == "-62"
+            assert hass.states.get(prior.entity_id).attributes["unit_of_measurement"] == "dBm"
             coordinator = entry.runtime_data.coordinator
+            coordinator.handle_mqtt_message(
+                _HUB_ID, "pressure", "pressure-one", "tel", {"rssi": -60}
+            )
             coordinator.handle_mqtt_message(_HUB_ID, "gate", "gate-one", "st", {"p": "50", "av": "1.2.1"})
             coordinator.handle_mqtt_message(_HUB_ID, "airquality", "air-one", "q", {"co2": 650})
             await hass.async_block_till_done()
             assert devices.async_get(gate.id).sw_version == "1.2.1"
+            assert registry.async_get(hidden.entity_id).hidden_by is er.RegistryEntryHider.USER
+            assert hass.states.get(hidden.entity_id).state == "-60"
+            assert hass.states.get(firmware_id).state == "1.2.1"
             assert hass.states.get(cover_id).attributes["current_position"] == 0
             assert hass.states.get(registry.async_get_entity_id("sensor", DOMAIN, co2_id)).state == "650"
+            assert not registry.async_get(co2.entity_id).hidden
 
             locate_entity_id = registry.async_get_entity_id(
                 "button", DOMAIN, "grit_hub_gate_gate-one_locate"
@@ -194,5 +251,19 @@ if os.environ.get("GRIT_HUB_HA_SMOKE") == "1":
                 ("gate", "gate-one"),
             ]
 
+            # A routine reload with no MQTT data must retain working diagnostics.
+            await hass.config_entries.async_reload(entry.entry_id)
+            await hass.async_block_till_done()
+            assert entry.state is ConfigEntryState.LOADED
+            assert registry.async_get(prior.entity_id).id == prior.id
+            assert registry.async_get("sensor.existing_co2").unique_id == co2_id
+            assert not registry.async_get(prior.entity_id).hidden
+            assert registry.async_get(status.entity_id).hidden
+            coordinator = entry.runtime_data.coordinator
+            coordinator.data["devices"]["airquality"][0]["mode"] = "auto"
+            coordinator.async_update_listeners()
+            await hass.async_block_till_done()
+            assert not registry.async_get(status.entity_id).hidden
+            assert hass.states.get(status.entity_id).state == "auto"
             assert await hass.config_entries.async_unload(entry.entry_id)
             await hass.async_block_till_done()

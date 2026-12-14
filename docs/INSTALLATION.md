@@ -1,7 +1,8 @@
 # Installation
 
-GRIT Hub is an experimental Home Assistant custom integration. `v0.3.3` is the
-current release. It installs through HACS as a Custom Repository and is not in
+GRIT Hub is an experimental Home Assistant custom integration. Install the
+[latest published release](https://github.com/gritautomationinc/home-assistant-grit/releases/latest)
+through HACS as a Custom Repository. This integration is not in
 the default HACS catalogue.
 
 ## Before you begin
