@@ -85,6 +85,7 @@ def _load_runtime():
     entity_registry.async_entries_for_config_entry = lambda *a, **k: []
     exceptions.ConfigEntryError = ConfigEntryError
     exceptions.ConfigEntryNotReady = ConfigEntryNotReady
+    exceptions.ConfigEntryAuthFailed = type("ConfigEntryAuthFailed", (Exception,), {})
     exceptions.HomeAssistantError = HomeAssistantError
     exceptions.ServiceValidationError = ServiceValidationError
     config_entries.ConfigEntry = object

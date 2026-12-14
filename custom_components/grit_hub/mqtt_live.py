@@ -127,6 +127,7 @@ class GritLiveMqtt:
         use_tls: bool = False,
         verify_tls: bool = True,
         connection_state_callback: GritMqttConnectionStateCallback | None = None,
+        auth_failure_callback: Callable[[], None] | None = None,
         expected_hub_id: str | None = None,
     ) -> None:
         """Initialize connection settings without connecting to the broker."""
@@ -178,6 +179,7 @@ class GritLiveMqtt:
         self._verify_tls = verify_tls
         self._message_callback = message_callback
         self._connection_state_callback = connection_state_callback
+        self._auth_failure_callback = auth_failure_callback
         self._expected_hub_id = (
             None if expected_hub_id is None else expected_hub_id.strip()
         )
@@ -556,6 +558,13 @@ class GritLiveMqtt:
             with self._state_condition:
                 if self._client is client:
                     self._clear_subscription_state_locked()
+            # Paho MQTT 3.1.1 CONNACK only. Disconnect and SUBACK codes
+            # have different meanings and must never request credentials.
+            if type(reason_code) is int and reason_code in (4, 5) and self._auth_failure_callback:
+                try:
+                    self._auth_failure_callback()
+                except Exception:
+                    _LOGGER.error("GRIT MQTT authentication callback failed")
             if self._set_connection_state(client, False):
                 _LOGGER.warning("GRIT MQTT connection rejected")
             return
