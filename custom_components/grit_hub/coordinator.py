@@ -943,7 +943,7 @@ class GritHubCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             generation,
         ):
             return False
-        self.async_set_updated_data(next_data)
+        self._publish_partial_update(next_data)
         return True
 
     def _satisfy_rfid_event_refresh(self, device_id: str) -> None:
@@ -1000,6 +1000,12 @@ class GritHubCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         )
         return True
 
+    def _publish_partial_update(self, data: dict[str, Any]) -> None:
+        # async_set_updated_data would restart the full inventory timer on
+        # every frame and incorrectly mark a failed REST refresh successful.
+        self.data = data
+        self.async_update_listeners()
+
     def _touch_device_mqtt_last_received(
         self,
         *,
@@ -1029,7 +1035,7 @@ class GritHubCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         next_collection[index] = next_device
         next_devices[device_type] = next_collection
         next_data["devices"] = next_devices
-        self.async_set_updated_data(next_data)
+        self._publish_partial_update(next_data)
 
     def _cancel_rfid_event_refreshes(self) -> None:
         """Cancel pending event refreshes and clear coalescing flags."""
@@ -1508,7 +1514,7 @@ class GritHubCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self._mqtt_receive_sequence,
         ):
             return False
-        self.async_set_updated_data(next_data)
+        self._publish_partial_update(next_data)
         return True
 
     async def _async_read_collector_detail(
@@ -3204,12 +3210,16 @@ class GritHubCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self._hub_update_sequence = refresh_sequence
         if triggers_refreshed:
             self._gritlock_update_sequence = refresh_sequence
-            # The new inventory supersedes individual reports, except those
-            # received while this REST request was in flight.
+            # Only a concrete reading supersedes a report from before the poll.
             participants, usable = self._rest_gritlock_participants(data["devices"])
+            readings = {
+                _telemetry_identifier(row) for row in data["devices"]["trigger"]
+                if isinstance(row, dict) and isinstance(row.get("gritLockState"), bool)
+            }
             self._trigger_lock_reports = {
                 tid: report for tid, report in self._trigger_lock_reports.items()
-                if report.receive_sequence > reports_before_poll and tid in participants
+                if tid in participants
+                and (report.receive_sequence > reports_before_poll or tid not in readings)
             }
             if usable:
                 self._expire_offline_reports(data["devices"]["trigger"], reports_before_poll)
@@ -3608,6 +3618,6 @@ class GritHubCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         next_collection[index] = next_device
         next_devices[device_type] = next_collection
         next_data["devices"] = next_devices
-        self.async_set_updated_data(next_data)
+        self._publish_partial_update(next_data)
         self._wake_mqtt_state_waiters()
         return True

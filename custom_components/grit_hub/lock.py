@@ -61,17 +61,9 @@ class GritHubSystemLock(GritHubEntity, LockEntity):
         source = getattr(self.coordinator, "gritlock_evidence_source", None)
         if isinstance(source, str) and source and len(source) <= 64:
             attributes["evidence_source"] = source
-        count = self._last_unconfirmed_trigger_count
-        if not isinstance(count, int):
-            live_count = getattr(
-                self.coordinator,
-                "gritlock_live_unconfirmed_trigger_count",
-                None,
-            )
-            if callable(live_count):
-                count = live_count()
-            elif isinstance(live_count, int):
-                count = live_count
+        count = self.coordinator.gritlock_live_unconfirmed_trigger_count()
+        if count is None:
+            count = self._last_unconfirmed_trigger_count
         if isinstance(count, int) and 0 <= count <= 64:
             attributes["unconfirmed_trigger_count"] = count
         return attributes

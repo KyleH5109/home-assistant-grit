@@ -499,6 +499,46 @@ class GritlockPipelineTests(unittest.IsolatedAsyncioTestCase):
         instance._maybe_seed_gritlock_state_from_rest(devices=devices)
         return instance, api
 
+    async def test_signal_does_not_delay_inventory_or_confirm_returning_trigger(self):
+        instance, api = self.offline_shop()
+        rows = api.collections["trigger"]
+        rows.extend(dict(rows[0], id=f"peer-{i}") for i in range(3))
+        await instance._async_update_data()
+        sensors = [
+            entity_tests.BINARY_SENSOR_MODULE.GritHubTriggerLockSensor(instance, "entry", row)
+            for row in rows
+        ]
+        peers = [0, 2, 3, 4]
+        await self.settle(instance, tuple((rows[i]["id"], 1, 1) for i in peers))
+        self.assertFalse(sensors[1].available)
+        for row in rows:
+            row.pop("gritLockState")
+        rows[1]["onlineStatus"] = True
+        with mock.patch.object(instance, "async_set_updated_data") as reset_poll:
+            for _ in range(3):
+                self.assertTrue(instance.handle_mqtt_message(
+                    "hub-expected", "trigger", "trigger-two", "sts", {"rssi": -55}
+                ))
+            reset_poll.assert_not_called()
+        self.assertFalse(sensors[1].available)
+        await instance._async_update_data()
+        self.assertTrue(sensors[1].available)
+        self.assertIsNone(sensors[1].is_on)
+        self.assertIsNone(instance.gritlock_state)
+        for i in peers:
+            self.assertIs(sensors[i].is_on, False)
+        shop = LOCK_MODULE.GritHubSystemLock(instance)
+        shop._last_unconfirmed_trigger_count = 0
+        await self.settle(instance, (("trigger-two", 1, 1),))
+        self.assertEqual(shop.extra_state_attributes["unconfirmed_trigger_count"], 4)
+        self.assertTrue(all(sensor.is_on is False for sensor in sensors))
+        for row in rows:
+            row["gritLockState"] = True
+        await instance._async_update_data()
+        self.assertIs(shop.is_locked, True)
+        self.assertTrue(all(sensor.is_on is False for sensor in sensors))
+        self.assertEqual(api.gritlock_calls, [])
+
     async def test_offline_lock_then_external_cycles(self):
         instance, api = self.offline_shop()
         entity = LOCK_MODULE.GritHubSystemLock(instance)

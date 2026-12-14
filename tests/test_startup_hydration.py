@@ -475,7 +475,6 @@ class StartupHydrationTests(unittest.IsolatedAsyncioTestCase):
         ):
             instance.set_mqtt_connected(True)
             startup_task = instance._gritlock_startup_task
-            listener_updates = instance.listener_updates
             self.assertTrue(instance.start_state_reconciliation())
             await asyncio.wait_for(api.telemetry_entered.wait(), timeout=1)
 
@@ -490,6 +489,7 @@ class StartupHydrationTests(unittest.IsolatedAsyncioTestCase):
                     )
                 )
             self.assertIsNone(instance.gritlock_state)
+            listener_updates = instance.listener_updates
             await self.wait_for_gritlock_startup(instance)
 
         entity = LOCK_MODULE.GritHubSystemLock(instance)
@@ -846,7 +846,6 @@ class StartupHydrationTests(unittest.IsolatedAsyncioTestCase):
         ):
             instance, _api = self.coordinator(devices)
             instance.set_mqtt_connected(True)
-            listener_updates = instance.listener_updates
             for trigger_id in reporters:
                 self.assertTrue(
                     instance.handle_mqtt_message(
@@ -868,6 +867,7 @@ class StartupHydrationTests(unittest.IsolatedAsyncioTestCase):
             self.assertIsNotNone(snapshot)
             self.assertTrue(snapshot.rest_participants_usable)
             self.assertEqual(set(snapshot.observations), set(reporters))
+            listener_updates = instance.listener_updates
             await self.wait_for_gritlock_startup(instance)
 
         entity = LOCK_MODULE.GritHubSystemLock(instance)
