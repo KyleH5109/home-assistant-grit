@@ -1584,7 +1584,7 @@ class EntityMqttTests(unittest.TestCase):
         self.assertEqual(self.coordinator.mqtt_receive_sequence, 8)
         self.assertEqual(
             self.coordinator.confirmation_calls,
-            [("gate", GATE_ID, True, 7, COVER_MODULE.DEVICE_CONFIRM_TIMEOUT)],
+            [("gate", GATE_ID, True, 7, 5.0)],
         )
         self.assertEqual(
             self.coordinator.device_state_observations,
@@ -1592,6 +1592,24 @@ class EntityMqttTests(unittest.TestCase):
         )
         self.assertFalse(cover.is_closed)
         self.assertEqual(cover.current_cover_position, 100)
+
+    def test_gate_deadline_includes_slow_hub_request(self):
+        self.assertEqual(COVER_MODULE.GATE_CONFIRM_TIMEOUT, 5.0)
+        cover = self.gate_cover()
+        async def slow_request(*args):
+            await asyncio.sleep(0.25)
+
+        for action in (cover.async_open_cover, cover.async_close_cover):
+            with (
+                mock.patch.object(COVER_MODULE, "GATE_CONFIRM_TIMEOUT", 0.01),
+                mock.patch.object(
+                    self.coordinator.api, "set_device_state", side_effect=slow_request
+                ),
+                self.assertRaisesRegex(HomeAssistantError, "confirmed") as error,
+            ):
+                self.loop.run_until_complete(action())
+            self.assertIsInstance(error.exception.__cause__, TimeoutError)
+        self.assertEqual(self.coordinator.confirmation_calls, [])
 
     def test_matching_precommand_gate_observation_cannot_confirm(self):
         self.coordinator.observe_device_state(
@@ -1613,7 +1631,7 @@ class EntityMqttTests(unittest.TestCase):
         command.assert_awaited_once_with("gate", GATE_ID, True)
         self.assertEqual(
             self.coordinator.confirmation_calls,
-            [("gate", GATE_ID, True, 1, COVER_MODULE.DEVICE_CONFIRM_TIMEOUT)],
+            [("gate", GATE_ID, True, 1, 5.0)],
         )
         self.assertFalse(cover.is_closed)
         self.assertEqual(cover.current_cover_position, 100)
@@ -1638,7 +1656,7 @@ class EntityMqttTests(unittest.TestCase):
 
         self.assertEqual(
             self.coordinator.confirmation_calls,
-            [("gate", GATE_ID, True, 0, COVER_MODULE.DEVICE_CONFIRM_TIMEOUT)],
+            [("gate", GATE_ID, True, 0, 5.0)],
         )
         self.assertTrue(cover.is_closed)
         self.assertEqual(cover.current_cover_position, 0)
@@ -1658,7 +1676,7 @@ class EntityMqttTests(unittest.TestCase):
 
         self.assertEqual(
             self.coordinator.confirmation_calls,
-            [("gate", GATE_ID, True, 0, COVER_MODULE.DEVICE_CONFIRM_TIMEOUT)],
+            [("gate", GATE_ID, True, 0, 5.0)],
         )
         self.assertFalse(self.coordinator.mqtt_connected)
         self.assertIsNone(cover.is_closed)
@@ -1842,7 +1860,7 @@ class EntityMqttTests(unittest.TestCase):
             self.coordinator.confirmation_block = asyncio.Event()
             with mock.patch.object(
                 COVER_MODULE,
-                "DEVICE_CONFIRM_TIMEOUT",
+                "GATE_CONFIRM_TIMEOUT",
                 0.01,
             ), self.assertRaises(HomeAssistantError) as gate_error:
                 self.loop.run_until_complete(cover.async_open_cover())

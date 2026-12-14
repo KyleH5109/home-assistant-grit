@@ -28,6 +28,10 @@ state.
 ### Gate
 
 One `CoverEntity` with device class `gate` is created per discovered gate.
+Manual open and close commands allow five seconds total for the Hub request
+and a fresh gate confirmation. A timeout leaves the physical outcome unknown.
+Later device reports still update the cover.
+
 After exact MQTT readiness, a bounded authenticated per-gate telemetry request
 waits for a fresh `/sts` or `/tel` response. Its compact `p` field may be a
 bounded number or numeric text and hydrates position/open state. `/req-tel` is a

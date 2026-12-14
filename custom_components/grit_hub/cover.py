@@ -10,7 +10,7 @@ from homeassistant.exceptions import HomeAssistantError
 from .api import obj_id
 from .const import (
     COVER_DEVICE_TYPES,
-    DEVICE_CONFIRM_TIMEOUT,
+    GATE_CONFIRM_TIMEOUT,
     DOMAIN,
 )
 from .entity import GritHubEntity
@@ -95,18 +95,19 @@ class GritHubGateCover(GritHubEntity, CoverEntity):
             raise HomeAssistantError("Gate state could not be confirmed")
         confirmation_boundary = self.coordinator.mqtt_receive_sequence
         try:
-            await self.coordinator.api.set_device_state(
-                self.device_type,
-                self._device_id,
-                open_state,
-            )
-            confirmed = await self.coordinator.async_confirm_device_state(
-                self.device_type,
-                self._device_id,
-                open_state,
-                after_sequence=confirmation_boundary,
-                timeout=DEVICE_CONFIRM_TIMEOUT,
-            )
+            async with asyncio.timeout(GATE_CONFIRM_TIMEOUT):
+                await self.coordinator.api.set_device_state(
+                    self.device_type,
+                    self._device_id,
+                    open_state,
+                )
+                confirmed = await self.coordinator.async_confirm_device_state(
+                    self.device_type,
+                    self._device_id,
+                    open_state,
+                    after_sequence=confirmation_boundary,
+                    timeout=GATE_CONFIRM_TIMEOUT,
+                )
         except asyncio.CancelledError:
             raise
         except Exception as err:

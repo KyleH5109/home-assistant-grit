@@ -14,6 +14,7 @@ MQTT_DISCOVERY_TIMEOUT = 5.0
 REST_DISCOVERY_TIMEOUT = 5
 HUB_CONFIRM_TIMEOUT = 30.0
 DEVICE_CONFIRM_TIMEOUT = 30.0
+GATE_CONFIRM_TIMEOUT = 5.0
 DEFAULT_SCAN_INTERVAL = 30
 
 # Hub release this integration version was verified against (warn, do not refuse).
