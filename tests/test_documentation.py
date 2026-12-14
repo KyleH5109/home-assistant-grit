@@ -131,7 +131,7 @@ class DocumentationTests(unittest.TestCase):
             ROOT / "docs/RELEASE_CHECKLIST_v0.1.2.md"
         ).read_text(encoding="utf-8")
 
-        self.assertEqual(manifest["version"], "0.3.4")
+        self.assertEqual(manifest["version"], "0.3.5")
         self.assertEqual(manifest["iot_class"], "local_push")
         self.assertEqual(manifest["requirements"], ["paho-mqtt>=2.1.0,<3"])
         self.assertIn(
@@ -141,6 +141,7 @@ class DocumentationTests(unittest.TestCase):
         self.assertIn("home-assistant-grit/releases/latest", readme)
         self.assertIn("remains a HACS Custom Repository", readme_flat)
 
+        self.assertIn("## 0.3.5 — 2026-12-14", changelog)
         self.assertIn("## 0.3.4 — 2026-12-14", changelog)
         self.assertIn("## 0.3.3 — 2026-12-13", changelog)
         self.assertIn("## 0.3.2 — 2026-11-28", changelog)
@@ -435,7 +436,7 @@ class DocumentationTests(unittest.TestCase):
             "Every valid observation restarts one 250 ms quiet", architecture
         )
         self.assertIn(
-            "(`gritLockEnabled=true`), only those triggers participate, and a burst settles",
+            "(`gritLockEnabled=true`), explicitly offline Triggers are excluded.",
             " ".join(architecture.split()),
         )
         self.assertIn(

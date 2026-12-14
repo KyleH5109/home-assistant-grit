@@ -55,6 +55,16 @@ allowlisted diagnostics.
 
 ### GRITLock
 
+The automatic lock time sensor displays the configured Hub-local time.
+Each GRITLock-enabled Trigger has a read-only lock binary sensor (on means
+unlocked). Offline Triggers are unavailable. Lock state does not indicate
+whether a tool has power or is running.
+
+The shop state covers participating Triggers. An explicit offline report in
+the Hub inventory excludes a Trigger. Missing connectivity still requires
+confirmation. An entirely offline enabled set cannot confirm a command.
+A returning Trigger participates again on inventory refresh.
+
 One system-wide `LockEntity` is created. `PUT /api/hub/lockout` receives
 `{"state": true}` for Lock and `{"state": false}` for Unlock. The entity is
 never toggle-driven or optimistic. It stays available whenever Hub REST polling

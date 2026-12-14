@@ -3,6 +3,12 @@
 All notable project changes are recorded here. This project uses semantic
 versioning for public releases.
 
+## 0.3.5 — 2026-12-14
+
+- Exclude explicitly offline GRITLock Triggers from shop confirmation and live updates.
+- Show the Hub's scheduled automatic lock time when configured.
+- Show read-only lock state for individual GRITLock-enabled Triggers.
+
 ## 0.3.4 — 2026-12-14
 
 ### Fixed

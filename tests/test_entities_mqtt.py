@@ -96,6 +96,7 @@ class BinarySensorEntity:
 
 class BinarySensorDeviceClass:
     CONNECTIVITY = "connectivity"
+    LOCK = "lock"
     OCCUPANCY = "occupancy"
 
 
@@ -698,6 +699,30 @@ class FakeEntry:
 
 
 class EntityMqttTests(unittest.TestCase):
+    def test_automatic_lock_time_sensor(self):
+        sensor = SENSOR_MODULE.GritHubAutomaticLockTimeSensor(self.coordinator, ENTRY_ID)
+        for value, expected in (
+            (None, None), ("", None), ("25:10", None), ("00:00:00", "00:00"),
+            ("17:45", "17:45"), ("19:05:00", "19:05"),
+        ):
+            self.coordinator.data["hub"]["automaticGritLockTime"] = value
+            self.assertEqual(sensor.native_value, expected)
+
+    def test_trigger_lock_added_once_when_enabled(self):
+        devices = self.coordinator.data["devices"]
+        devices["trigger"] = [{"id": "trigger-1", "gritLockEnabled": False}]
+        entities = []
+        with self.assertRaises(StopIteration):
+            BINARY_SENSOR_MODULE.async_setup_entry(
+                self.hass, self.entry, entities.extend
+            ).send(None)
+        kind = BINARY_SENSOR_MODULE.GritHubTriggerLockSensor
+        self.assertFalse(any(isinstance(e, kind) for e in entities))
+        devices["trigger"][0]["gritLockEnabled"] = True
+        self.coordinator.listener()
+        self.coordinator.listener()
+        self.assertEqual(sum(isinstance(e, kind) for e in entities), 1)
+
     def test_environmental_entities_show_live_readings_and_filter_state(self):
         devices = {kind: [] for kind in CONST_MODULE.DEVICE_TYPES}
         devices["airquality"] = [{

@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import asyncio
 from collections import Counter
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, timezone
 import logging
 import math
@@ -630,6 +630,7 @@ class GritHubCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             _GritlockStateObservation | None
         ) = None
         self._gritlock_live_burst: _GritlockBurst | None = None
+        self._trigger_lock_reports: dict[str, _GritlockObservation] = {}
         self._gritlock_status_snapshot: dict[str, _GritlockObservation] = {}
         self._gritlock_settle_task: asyncio.Task[None] | None = None
         self._reconciliation_task: asyncio.Task[None] | None = None
@@ -1673,9 +1674,20 @@ class GritHubCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             _LOGGER.warning("GRIT collector state confirmation failed")
             return False
 
+    def trigger_lock_state(self, device: dict[str, Any]) -> bool | None:
+        """Display individual reports independently of shop consensus."""
+        identifier = _telemetry_identifier(device)
+        report = self._trigger_lock_reports.get(identifier) if identifier else None
+        if report is not None:
+            return report.locked
+        value = device.get("gritLockState")
+        return value if isinstance(value, bool) else None
+
     def _rest_gritlock_participants(
         self,
         devices: Any | None = None,
+        *,
+        reporters: frozenset[str] = frozenset(),
     ) -> tuple[frozenset[str], bool]:
         """Return bounded participants and whether REST metadata is usable."""
         if devices is None:
@@ -1689,7 +1701,7 @@ class GritHubCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
         identifiers: list[str] = []
         complete = True
-        metadata_seen = False
+        offline = set()
         for trigger in triggers:
             if not isinstance(trigger, dict):
                 complete = False
@@ -1698,7 +1710,6 @@ class GritHubCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             if not isinstance(enabled, bool):
                 complete = False
                 continue
-            metadata_seen = True
             if not enabled:
                 continue
             identifier = _telemetry_identifier(trigger)
@@ -1706,6 +1717,8 @@ class GritHubCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 complete = False
                 continue
             identifiers.append(identifier)
+            if trigger.get("onlineStatus") is False:
+                offline.add(identifier)
             if len(identifiers) > _MAX_GRITLOCK_OBSERVATIONS:
                 complete = False
                 break
@@ -1724,7 +1737,45 @@ class GritHubCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # An empty REST set cannot identify startup participants. Treat it as
         # unavailable so current-connection status reporters can provide the
         # bounded startup fallback instead of remaining Unknown.
-        return frozenset(unique), bool(unique) and metadata_seen and complete
+        # A known enabled fleet with nobody online is distinct from missing
+        # metadata. Never fall back to an unrelated reporter in that case.
+        participants = frozenset(unique) - offline
+        if participants:
+            # A returning enabled Trigger can report before the next Hub poll.
+            # Include its fresh evidence so a conflict cannot look unanimous.
+            participants |= reporters.intersection(offline)
+        return participants, bool(unique) and complete
+
+    def _expire_offline_reports(
+        self, triggers: list[dict[str, Any]], before_poll: int
+    ) -> None:
+        """Do not reuse pre-offline reports when a Trigger rejoins."""
+        offline = {
+            _telemetry_identifier(trigger) for trigger in triggers
+            if trigger.get("onlineStatus") is False
+        }
+        if not offline:
+            return
+        burst = self._gritlock_live_burst
+        if burst is not None:
+            remaining = {
+                tid: obs for tid, obs in burst.observations.items()
+                if tid not in offline or obs.receive_sequence > before_poll
+            }
+            if len(remaining) != len(burst.observations):
+                # Retire the stale burst without modifying its evidence.
+                # The refresh schedules settlement for remaining reporters.
+                self._cancel_gritlock_settle_task()
+                self._gritlock_live_burst = (
+                    replace(burst, observations=remaining) if remaining else None
+                )
+        startup = self._gritlock_startup_snapshot
+        if startup is not None:
+            for tid in startup.observations.keys() & offline:
+                if startup.observations[tid][1] <= before_poll:
+                    del startup.observations[tid]
+            if not startup.observations:
+                startup.last_received_monotonic = None
 
     def _cancel_gritlock_settle_task(self) -> None:
         """Cancel the one bounded live-burst settlement task."""
@@ -1743,6 +1794,7 @@ class GritHubCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """Discard continuous MQTT evidence and authoritative state."""
         self._cancel_gritlock_settle_task()
         self._gritlock_live_burst = None
+        self._trigger_lock_reports.clear()
         self._gritlock_status_snapshot.clear()
         self._gritlock_state_observation = None
 
@@ -1809,8 +1861,12 @@ class GritHubCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             for trigger_id, observation in burst.observations.items()
             if observation.explicitly_participating
         )
-        rest_participants, rest_usable = self._rest_gritlock_participants()
-        if rest_usable and rest_participants:
+        rest_participants, rest_usable = self._rest_gritlock_participants(
+            reporters=frozenset(burst.observations)
+        )
+        if rest_usable:
+            if not rest_participants:
+                return None, frozenset(), False
             observed_triggers = frozenset(burst.observations)
             # Require device evidence from every REST-participating trigger to
             # settle a system GRITLock state from live observations.
@@ -2146,10 +2202,15 @@ class GritHubCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         ):
             return False
 
-        if snapshot.rest_participants_usable and (
-            snapshot.rest_participants.issubset(snapshot.observations)
-        ):
-            participants = snapshot.rest_participants
+        current, usable = self._rest_gritlock_participants(
+            reporters=frozenset(snapshot.observations)
+        )
+        if usable and not current:
+            # Wait for another report or the deadline, not a zero-delay retry.
+            snapshot.last_received_monotonic = None
+            return False
+        if usable and current.issubset(snapshot.observations):
+            participants = current
         elif snapshot.fallback_usable:
             participants = frozenset(snapshot.observations)
         else:
@@ -2217,6 +2278,12 @@ class GritHubCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
         snapshot.observations[device_id] = (locked, receive_sequence)
         snapshot.last_received_monotonic = time.monotonic()
+        self._trigger_lock_reports[device_id] = _GritlockObservation(
+            explicitly_participating=None,
+            locked=locked,
+            receive_sequence=receive_sequence,
+            received_monotonic=snapshot.last_received_monotonic,
+        )
         snapshot.updated.set()
         return True
 
@@ -2882,6 +2949,7 @@ class GritHubCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             receive_sequence=self._mqtt_receive_sequence,
             received_monotonic=now,
         )
+        self._trigger_lock_reports[trigger_id] = burst.observations[trigger_id]
         burst.last_received_monotonic = now
         self._ensure_gritlock_settle_task(burst)
         self._wake_mqtt_state_waiters()
@@ -2928,9 +2996,14 @@ class GritHubCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         ):
             return True
 
-        rest_participants, rest_usable = self._rest_gritlock_participants()
-        if rest_usable and rest_participants:
-            if not rest_participants.issubset(self._gritlock_status_snapshot):
+        self._trigger_lock_reports[trigger_id] = self._gritlock_status_snapshot[trigger_id]
+        rest_participants, rest_usable = self._rest_gritlock_participants(
+            reporters=frozenset(self._gritlock_status_snapshot)
+        )
+        if rest_usable:
+            if not rest_participants or not rest_participants.issubset(
+                self._gritlock_status_snapshot
+            ):
                 return True
             participants = frozenset(rest_participants)
         else:
@@ -3039,6 +3112,7 @@ class GritHubCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     async def _async_update_data(self) -> dict[str, Any]:
         self._refresh_sequence += 1
         refresh_sequence = self._refresh_sequence
+        reports_before_poll = self._mqtt_receive_sequence
         hub_refreshed = False
         triggers_refreshed = False
         previous_data = self.data if isinstance(self.data, dict) else {}
@@ -3126,6 +3200,32 @@ class GritHubCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self._hub_update_sequence = refresh_sequence
         if triggers_refreshed:
             self._gritlock_update_sequence = refresh_sequence
+            # The new inventory supersedes individual reports, except those
+            # received while this REST request was in flight.
+            participants, usable = self._rest_gritlock_participants(data["devices"])
+            self._trigger_lock_reports = {
+                tid: report for tid, report in self._trigger_lock_reports.items()
+                if report.receive_sequence > reports_before_poll and tid in participants
+            }
+            if usable:
+                self._expire_offline_reports(data["devices"]["trigger"], reports_before_poll)
+                for tid in self._gritlock_status_snapshot.keys() - participants:
+                    if self._gritlock_status_snapshot[tid].receive_sequence <= reports_before_poll:
+                        del self._gritlock_status_snapshot[tid]
+                # A previously unanimous observation may include a Trigger
+                # that went offline and has now rejoined with a different state.
+                prior, known = self._rest_gritlock_participants(previous_devices)
+                previous = self.gritlock_participating_trigger_ids
+                if (
+                    not participants
+                    or (known and not participants.issubset(prior))
+                    or not participants.issubset(previous)
+                    or (
+                        self.gritlock_evidence_source == _GRITLOCK_SOURCE_DISAGREEMENT
+                        and participants != previous
+                    )
+                ):
+                    self._gritlock_state_observation = None
             # Seed only from a successful trigger inventory read.
             self._maybe_seed_gritlock_state_from_rest(devices=data["devices"])
             # Assign before re-settle so participation uses the latest

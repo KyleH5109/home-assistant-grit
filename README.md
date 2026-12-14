@@ -8,7 +8,7 @@ Bring GRIT Hub gates, RFiD readers, GRITLock, and connected equipment into Home 
 
 **[Install with HACS](#install-with-hacs) · [Supported entities](#what-you-get) · [Compatibility](docs/COMPATIBILITY.md) · [Troubleshooting](docs/TROUBLESHOOTING.md)**
 
-This source targets `v0.3.4`. See the [latest published release](https://github.com/gritautomationinc/home-assistant-grit/releases/latest) for release notes. This project remains a HACS Custom Repository. It is not listed in the default HACS catalogue.
+This source targets `v0.3.5`. See the [latest published release](https://github.com/gritautomationinc/home-assistant-grit/releases/latest) for release notes. This project remains a HACS Custom Repository. It is not listed in the default HACS catalogue.
 
 ## Install with HACS
 
@@ -28,7 +28,7 @@ See the [installation guide](docs/INSTALLATION.md) for manual installation, conf
 | --- | --- |
 | Gates | Covers with position and open/closed state |
 | RFiD readers | Individual lock entities |
-| GRITLock | One system-wide lock entity |
+| GRITLock | System-wide lock, automatic lock time and read-only lock state per enabled Trigger |
 | Triggers | Status and MQTT online, signal, firmware, and last-received diagnostics where reported |
 | Air quality | Graphable PM1, PM2.5, PM4, PM10, temperature, humidity, CO₂, VOC index, and NOx index readings where reported; timed manual air-filter switch on controllable units |
 | Pressure | Graphable pressure and temperature readings |
