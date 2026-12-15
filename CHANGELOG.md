@@ -3,6 +3,13 @@
 All notable project changes are recorded here. This project uses semantic
 versioning for public releases.
 
+## 0.5.0 — 2026-12-15
+
+- Install Hub software and device-family firmware from Home Assistant’s Updates page. Use the separate Update all device firmware action to start the Hub’s own queue.
+- Show available versions and Hub release notes when supplied, follow reported progress and check for reconnection after a restart.
+- Add 16 GRIT SVG icons for device entities and dashboards. Reload the browser after restarting Home Assistant.
+- Installation is manual. Updating this integration does not initiate any Hub or device updates.
+
 ## 0.4.1 — 2026-12-14
 
 - Restore the Hub software update indicator and device firmware count when the Hub reports no firmware offers for one or more device types. Valid offers from other device types remain visible.
