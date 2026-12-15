@@ -104,6 +104,28 @@ class StartupHydrationTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(combined.count("reconciliation was incomplete"), 3)
             self.assertEqual(combined.count("GRITLock startup state hydration"), 2)
 
+    async def test_unverified_inventory_cannot_retire_devices_on_later_error(self):
+        instance, api = self.coordinator({})
+        api.hub["id"] = "hub-expected"
+        api.collections["gate"] = [{"id": "g"}]
+        instance.data = await instance._async_update_data()
+        self.assertEqual(instance.platform_inventory["gate"], {"g"})
+        api.hub_error = True
+        api.collections["gate"] = []
+        instance.data = await instance._async_update_data()
+        api.hub_error = False
+        api.collection_errors.add("gate")
+        instance.data = await instance._async_update_data()
+        self.assertEqual(instance.platform_inventory["gate"], {"g"})
+
+    async def test_offline_tool_and_retry_failed_seed(self):
+        instance, api = self.coordinator({})
+        api.collections["trigger"] = [{"id": "t", "onlineStatus": False}]
+        instance._tool_snapshot = {"t": None}
+        instance.data = await instance._async_update_data()
+        self.assertNotIn("t", instance._tool_snapshot)
+        self.assertIsNone(instance.tool_running({"id": "t", "state": True, "onlineStatus": False}))
+
     async def test_telemetry_pass_includes_air_filter(self):
         instance, api = self.coordinator({
             "airquality": [{"id": "filter", "controlType": "ir"}, {"id": "monitor"}],
@@ -328,6 +350,24 @@ class StartupHydrationTests(unittest.IsolatedAsyncioTestCase):
                 instance.data = await asyncio.wait_for(poll, timeout=1)
                 self.assertEqual(instance.rfid_state_generation("one"), newer)
                 self.assertIs(sensor.is_on, online)
+
+    async def test_snapshot_expires_on_recalibration_and_offline(self):
+        row = {"id": "g", "gateClosed": 50, "gateOpen": 70, "onlineStatus": True}
+        instance, api = self.coordinator({"gate": [row]})
+        instance.set_mqtt_connected(True)
+        cover = COVER_MODULE.GritHubGateCover(instance, "gate", row)
+        instance.display_snapshots["gate", "g"] = {"position": 70}
+        self.assertEqual(cover.current_cover_position, 100)
+        api.collections["gate"] = [dict(row, gateClosed=70, gateOpen=50)]
+        api.collection_errors.add("rfid")
+        instance.data = await instance._async_update_data()
+        self.assertIsNone(cover.current_cover_position)
+        self.assertIsNone(cover.is_closed)
+        instance.display_snapshots["gate", "g"] = {"position": 50}
+        api.collections["gate"][0]["onlineStatus"] = False
+        instance.data = await instance._async_update_data()
+        self.assertIsNone(cover.current_cover_position)
+        self.assertFalse(instance.display_snapshots)
 
     async def test_gate_percentage_tracks_the_observation_and_calibration(self):
         instance, api = self.coordinator({"gate": [
