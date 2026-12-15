@@ -293,3 +293,13 @@ belongs in test fixtures or the repository.
 
 See [Entities](ENTITIES.md), [Contributing](../CONTRIBUTING.md), or return to the
 [README](../README.md).
+
+## Update control
+
+The coordinator shares one status response between notifications and the update
+platform. The platform reads installed firmware from /api/update/devices and Hub
+release metadata from /api/update/status. A manual install rechecks the selected
+entry's Hub identity and current offer. Hub software uses GET /api/update/hub
+with the offered checksum when available. POST /api/update/{family} starts a
+family and POST /api/update starts the Hub's own queue. Polls only read status.
+Normal inventory and MQTT recovery resume after a restart. No install is replayed.

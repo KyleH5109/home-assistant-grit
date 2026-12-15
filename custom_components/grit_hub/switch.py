@@ -50,7 +50,9 @@ class GritHubDeviceSwitch(GritHubEntity, SwitchEntity):
         self._attr_unique_id = f"grit_hub_{device_type}_{ident}"
         # Primary entity: name comes from the device (avoids doubled object_ids).
         self._attr_name = None
-        self._attr_icon = "mdi:electric-switch"
+        self._attr_icon = {
+            "collector": "grit:collector", "latch": "grit:latch", "solenoid": "grit:valve-control",
+        }.get(device_type, "grit:switch")
 
     @property
     def available(self):
@@ -140,7 +142,7 @@ class GritHubDeviceSwitch(GritHubEntity, SwitchEntity):
 
 class GritHubAirFilterSwitch(GritHubEntity, SwitchEntity):
     _attr_name = "Air Filter"
-    _attr_icon = "mdi:air-filter"
+    _attr_icon = "grit:air-filter-control"
 
     def __init__(self, coordinator, device):
         super().__init__(coordinator, "airquality", device)

@@ -49,3 +49,14 @@ locate_device:
       required: true
       selector:
         text:
+
+update_all_firmware:
+  name: Update all device firmware
+  description: Ask the selected Hub to update all eligible device families. Devices may restart. This does not update Hub software.
+  fields:
+    config_entry_id:
+      name: GRIT Hub
+      required: true
+      selector:
+        config_entry:
+          integration: grit_hub

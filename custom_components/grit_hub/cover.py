@@ -47,6 +47,7 @@ def _bounded_position(value, device):
 class GritHubGateCover(GritHubEntity, CoverEntity):
     _attr_supported_features = CoverEntityFeature.OPEN | CoverEntityFeature.CLOSE
     _attr_device_class = "gate"
+    _attr_icon = "grit:gate"
 
     def __init__(self, coordinator, device_type, device):
         super().__init__(coordinator, device_type, device)
