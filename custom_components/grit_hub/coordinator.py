@@ -16,6 +16,7 @@ from .api import GritHubApiClient, GritHubApiError
 from .updates import Updates
 from .const import (
     DEVICE_TYPES,
+    ENERGY_TYPES,
     DOMAIN,
     REST_DISCOVERY_TIMEOUT,
     SWITCH_DEVICE_TYPES,
@@ -655,6 +656,7 @@ class GritHubCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._update_task = None
         self._next_update_check = 0.0
         self.daily_tools = {}
+        self.last_sessions = {}
         self._daily_task = None
         self._next_daily_check = 0.0
         self._meter_slots = asyncio.Semaphore(4)
@@ -3254,7 +3256,8 @@ class GritHubCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if (self.inventory_verified and self.last_update_success
                 and (refresh_idle or time.monotonic() >= self._next_daily_check)
                 and (self._daily_task is None or self._daily_task.done())
-                and any(supports_current(row) for row in rows)):
+                and (any(supports_current(row) for row in rows)
+                     or any(self.data.get("devices", {}).get(k) for k in ENERGY_TYPES if k != "trigger"))):
             self._next_daily_check = time.monotonic() + 900
             self._daily_task = asyncio.create_task(self._read_daily_tools())
         known = {_telemetry_identifier(row) for row in rows}
@@ -3317,7 +3320,7 @@ class GritHubCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """Use the Hub's local day and recorded intervals, independent of live samples."""
         try:
             result = await self.api.request(
-                "GET", "/api/energy/tool-energy", params={"period": "today"}, timeout=20
+                "GET", "/api/energy/tool-energy", params={"period": "today", "includeSessions": "1"}, timeout=20
             )
         except GritHubApiError:
             result = None
@@ -3333,6 +3336,29 @@ class GritHubCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     if type(value := row.get(field)) in (int, float) and 0 <= value < float("inf")
                 }
         self.daily_tools = daily
+        sessions = result.get("lastSessions") if isinstance(result, dict) else None
+        self.last_sessions = {}
+        for row in sessions if isinstance(sessions, list) else ():
+            if not isinstance(row, dict) or row.get("deviceType") not in ENERGY_TYPES:
+                continue
+            key = row.get("deviceId")
+            if not isinstance(key, str) or not 0 < len(key) <= 128:
+                continue
+            try:
+                start, end = (datetime.fromisoformat(row[field]) for field in ("startedAt", "endedAt"))
+            except (KeyError, TypeError, ValueError):
+                continue
+            if not start.tzinfo or not end.tzinfo or start >= end:
+                continue
+            values = {
+                field: value for field in (
+                    "durationSeconds", "estimatedKwh", "estimatedCost", "peakA", "coveragePercent",
+                    "voltage", "moves24h", "highCurrentMoves24h", "thresholdA", "sustainMs",
+                ) if type(value := row.get(field)) in (int, float) and 0 <= value < float("inf")
+            }
+            self.last_sessions[row["deviceType"], key] = {
+                **values, "startedAt": start.isoformat(), "endedAt": end.isoformat(),
+            }
         self.async_update_listeners()
 
     def _poll_updates(self):
@@ -3418,7 +3444,8 @@ class GritHubCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         except GritHubApiError as err:
             data["errors"]["hub"] = str(err)
 
-        for dev_type in DEVICE_TYPES:
+        # Outlet inventory is read-only. Do not expand the command allowlist.
+        for dev_type in (*DEVICE_TYPES, "outlet"):
             try:
                 data["devices"][dev_type] = await self.api.get_collection(
                     dev_type
@@ -3426,6 +3453,8 @@ class GritHubCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 if dev_type == "trigger":
                     triggers_refreshed = True
             except GritHubApiError as err:
+                if dev_type == "outlet" and err.http_status == 404:
+                    continue
                 previous_collection = previous_devices.get(dev_type, [])
                 if (
                     dev_type in _RECONCILIATION_DEVICE_TYPES
@@ -3552,7 +3581,7 @@ class GritHubCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         collection_errors = {
             key
             for key in data["errors"]
-            if isinstance(key, str) and key in DEVICE_TYPES
+            if isinstance(key, str) and key in (*DEVICE_TYPES, "outlet")
         }
         # A family can reconcile even when an unrelated endpoint is unavailable.
         self.inventory_verified = bool(
@@ -3575,7 +3604,7 @@ class GritHubCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             for device_type, collection in data["devices"].items():
                 if (
                     not isinstance(device_type, str)
-                    or device_type not in DEVICE_TYPES
+                    or device_type not in (*DEVICE_TYPES, "outlet")
                     or not isinstance(collection, list)
                 ):
                     continue

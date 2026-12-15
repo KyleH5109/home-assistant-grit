@@ -277,6 +277,22 @@ counts at 0.3, 0.5, 1, 2.5, 5 and 10 micrometers and two Dylos readings are
 disabled by default. Hub software availability and device firmware counts
 are read-only. Failed status requests leave readings unknown.
 
+### Session readings and Gate diagnostics
+
+With Reports permission and a Hub that returns `lastSessions`, the integration
+adds duration (s), recorded current (A), estimated energy (kWh) and estimated
+cost when first reported. Triggers and Collectors use the last completed
+metered run. Gates use the last recorded movement. Powerbanks and Outlets
+use the last timed reading. Runs and movements show peak recorded current.
+These are snapshots without a statistics state class. Missing readings become
+unavailable. The timestamps, voltage and coverage describe the same interval.
+
+The Gate **Servo current warning** follows the Hub's `ampWarning` flag on
+inventory refresh. **High current moves in 24 h** counts recorded movements
+exceeding the configured threshold for the sustain time. Compare this with
+**Recorded moves in 24 h**. These counts use the current Gate settings.
+They do not issue commands or change Gate behavior.
+
 ## Device removal
 
 Stale devices that are absent from the last successful complete Hub inventory

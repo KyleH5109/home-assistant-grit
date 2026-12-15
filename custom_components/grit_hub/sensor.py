@@ -9,7 +9,7 @@ from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 
 from .api import obj_id
-from .const import DEVICE_TYPES, DOMAIN, SENSOR_DEVICE_TYPES, supports_current
+from .const import DEVICE_TYPES, DOMAIN, ENERGY_TYPES, SENSOR_DEVICE_TYPES, supports_current
 from .entity import GritHubEntity, follow_inventory
 
 
@@ -112,6 +112,26 @@ async def async_setup_entry(hass, entry, async_add_entities):
                         ),
                     )
                 )
+        for kind in ENERGY_TYPES:
+            prefix = {"gate": "Last move", "outlet": "Last interval",
+                      "powerbank": "Last interval"}.get(kind, "Last run")
+            fields = [
+                ("durationSeconds", f"{prefix} duration", "s"),
+                ("peakA", f"{prefix} current" if prefix == "Last interval" else f"{prefix} peak current", "A"),
+                ("estimatedKwh", f"{prefix} estimated energy", "kWh"),
+                ("estimatedCost", f"{prefix} estimated cost", None),
+            ]
+            if kind == "gate":
+                fields.extend([
+                    ("moves24h", "Recorded moves in 24 h", None),
+                    ("highCurrentMoves24h", "High current moves in 24 h", None),
+                ])
+            for device in coordinator.data.get("devices", {}).get(kind, []):
+                if obj_id(device) is not None:
+                    candidates.extend(
+                        GritSessionSensor(coordinator, entry.entry_id, kind, device, key, name, unit, None)
+                        for key, name, unit in fields
+                    )
         optional[:] = candidates
         return entities
 
@@ -335,6 +355,39 @@ class GritHubMeasurementSensor(GritHubEntity, SensorEntity):
         if self._field in {"runtimeHours", "kwh"}:
             return self.coordinator.last_update_success and self.coordinator.inventory_verified
         return self.live_available and self.native_value is not None
+
+
+class GritSessionSensor(GritHubMeasurementSensor):
+    """Historical reports are independent of live connectivity and statistics."""
+
+    _attr_state_class = None
+
+    @property
+    def report(self):
+        report = self.coordinator.last_sessions.get((self.device_type, str(self._device_id)))
+        if not report:
+            return {}
+        device = self.current_device_observation
+        if device is None or (self.device_type == "trigger" and not supports_current(device)):
+            return {}
+        if self.device_type == "collector" and device.get("collectorType") == "iR/RF":
+            return {}
+        return report
+
+    @property
+    def native_value(self):
+        return self.report.get(self._field)
+
+    @property
+    def extra_state_attributes(self):
+        return {key: value for key, value in self.report.items() if key in {
+            "startedAt", "endedAt", "coveragePercent", "voltage", "thresholdA", "sustainMs",
+        }}
+
+    @property
+    def available(self):
+        return (self.coordinator.last_update_success and self.coordinator.inventory_verified
+                and self.native_value is not None)
 
 
 class GritHubMqttRssiSensor(GritHubEntity, SensorEntity):

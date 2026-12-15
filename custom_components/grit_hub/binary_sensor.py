@@ -30,6 +30,8 @@ async def async_setup_entry(hass, entry, async_add_entities):
                             dev,
                         )
                     )
+                    if dev_type == "gate" and "ampWarning" in dev:
+                        entities.append(GritGateWarning(coordinator, entry.entry_id, dev))
                     if dev_type == "presence":
                         entities.append(
                             GritHubPresenceOccupiedBinarySensor(
@@ -47,6 +49,23 @@ async def async_setup_entry(hass, entry, async_add_entities):
         return entities
 
     follow_inventory(entry, coordinator, async_add_entities, build)
+
+
+class GritGateWarning(GritHubEntity, BinarySensorEntity):
+    _attr_name = "Servo current warning"
+    _attr_device_class = BinarySensorDeviceClass.PROBLEM
+
+    def __init__(self, coordinator, entry_id, device):
+        super().__init__(coordinator, "gate", device)
+        self._attr_unique_id = f"grit_hub_{entry_id}_gate_{self._device_id}_ampWarning"
+
+    @property
+    def is_on(self):
+        return (self.current_device_observation or {}).get("ampWarning")
+
+    @property
+    def available(self):
+        return self.coordinator.inventory_verified and self.coordinator.last_update_success and self.is_on is not None
 
 
 class GritHubUpdateAvailable(GritHubEntity, BinarySensorEntity):

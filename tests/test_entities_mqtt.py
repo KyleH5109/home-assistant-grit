@@ -97,6 +97,7 @@ class BinarySensorEntity:
 
 
 class BinarySensorDeviceClass:
+    PROBLEM = "problem"
     CONNECTIVITY = "connectivity"
     LOCK = "lock"
     OCCUPANCY = "occupancy"
@@ -354,6 +355,7 @@ class FakeApi:
 
 
 class FakeCoordinator:
+    last_sessions = {}
     inventory_verified = True
     @property
     def platform_inventory(self):

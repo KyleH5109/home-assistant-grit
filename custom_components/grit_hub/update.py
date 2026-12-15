@@ -13,6 +13,17 @@ from .entity import GritHubEntity
 from .hub import hub_version_label
 from .updates import FAMILIES, version
 
+UPDATE_ICONS = {
+    "hub": "grit:grit-hub", "gate": "grit:gate", "collector": "grit:collector",
+    "trigger": "grit:trigger", "airquality": "grit:air-filter-control",
+    "xtndr": "grit:mesh-xtndr", "rfid": "grit:sign-on", "magswipe": "grit:sign-on",
+    "pressure": "grit:pressure-sensor", "dustbin": "grit:dust-bin-sensor",
+    "presence": "grit:presence-sensor", "velocity": "grit:velocity",
+    "latch": "grit:latch", "solenoid": "grit:valve-control", "scanner": "grit:asset-tracker",
+    "powerbank": "mdi:battery-charging", "outlet": "mdi:power-socket-us",
+    "gateway": "mdi:access-point-network", "climate": "mdi:thermometer-water",
+}
+
 ALL_SERVICE = "update_all_firmware"
 
 
@@ -89,11 +100,17 @@ class GritUpdate(GritHubEntity, UpdateEntity):
         super().__init__(entry.runtime_data.coordinator)
         self.entry = entry
         self.kind = kind
+        self._attr_icon = UPDATE_ICONS[kind]
         self._attr_unique_id = f"grit_hub_{entry.entry_id}_update_{kind}"
         self._attr_name = "Hub software" if kind == "hub" else f"{kind.title()} firmware"
         self._attr_title = f"GRIT {self._attr_name}"
         if kind == "hub":
             self._attr_supported_features |= UpdateEntityFeature.RELEASE_NOTES
+
+    @property
+    def entity_picture(self):
+        """Let the Updates badge render the family icon instead of the integration logo."""
+        return None
 
     @property
     def available(self):
