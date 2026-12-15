@@ -99,7 +99,7 @@ coalescing rules. Disconnect and unload cancel outstanding work and waiters.
 Runtime startup reconciliation begins only after the exact successful matching
 SUBACK has made MQTT ready. It sends bounded authenticated
 `POST /api/device/mesh-telemetry/refresh/{type}/{id}` requests for each known
-gate, RFID reader, and eligible GRITLock trigger, with no MQTT publish and no
+gate, controllable air filter, RFID reader, and eligible GRITLock trigger, with no MQTT publish and no
 device command. Gates retain an exact response boundary for fresh `/sts` or
 `/tel`; `/req-tel` is a request marker and never gate state. Per-target gate
 waits, the overall pass, target count, and request concurrency are bounded.
@@ -128,11 +128,18 @@ supported Home Assistant APIs, and reloads once.
 
 | State | Authoritative evidence |
 | --- | --- |
-| Gate | MQTT live state, including fresh requested `/sts` or `/tel` startup telemetry; REST never supplies gate state |
+| Gate | MQTT live state, including fresh requested `/sts` or `/tel` startup telemetry; individual online Hub gate position is a display fallback only |
 | RFID | Strict individual `GET /api/rfid/{id}` boolean `state` (Hub in-memory observation); exact MQTT `s`/`st`/`sts` invalidate and request a coalesced refresh |
 | GRITLock | One latest immutable observation published by current-connection startup `/sts` or `/tel` `gls`, a naturally settled live `/gl-d` burst, or explicit disagreement |
 | Collector | Strict individual `GET /api/collector/{id}` detail; proven MQTT may supplement displayed state |
 | Collections | Discovery/inventory, except existing generic switch reconciliation where specifically implemented |
+
+Startup, reconnect and Refresh All also read individual gate and controllable
+air quality records. Only matching online IDs can supply a display snapshot.
+The integration keeps `gatePosition` and boolean air filter `state` outside
+the MQTT observation store. These values may lag the hardware. The Hub can
+derive filter state from its desired setting. A snapshot cannot advance
+command evidence or satisfy a waiting telemetry response.
 
 Gate commands capture an MQTT sequence boundary before REST and require a newer
 matching MQTT observation. RFID and collector commands capture their individual

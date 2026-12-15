@@ -8,7 +8,7 @@ Bring GRIT Hub gates, RFiD readers, GRITLock, and connected equipment into Home 
 
 **[Install with HACS](#install-with-hacs) · [Supported entities](#what-you-get) · [Compatibility](docs/COMPATIBILITY.md) · [Troubleshooting](docs/TROUBLESHOOTING.md)**
 
-This source targets `v0.3.8`. See the [latest published release](https://github.com/gritautomationinc/home-assistant-grit/releases/latest) for release notes. This project remains a HACS Custom Repository. It is not listed in the default HACS catalogue.
+This source targets `v0.3.9`. See the [latest published release](https://github.com/gritautomationinc/home-assistant-grit/releases/latest) for release notes. This project remains a HACS Custom Repository. It is not listed in the default HACS catalogue.
 
 ## Install with HACS
 
@@ -40,6 +40,10 @@ See the [installation guide](docs/INSTALLATION.md) for manual installation, conf
 | GRIT Hub | LED brightness, refresh and locate controls, connectivity and device diagnostics |
 
 The [entity reference](docs/ENTITIES.md) lists the full set and explains where each state comes from. Some controls can operate physical equipment; check the target and site conditions before using them.
+
+### Recover missing startup readings
+
+If a gate or air filter has no live reading, the integration can show the online device's last known Hub reading with `state_source: hub_snapshot`. A live report takes precedence. A Hub snapshot does not confirm a command or guarantee the physical position or state. **Refresh All** retries device telemetry and reads the Hub again. A settled collector no longer needs a transition target to report its state.
 
 ### Presence dashboard card
 

@@ -80,7 +80,7 @@ _FIELD_OBSERVATIONS_KEY = "_field_observations"
 # Preserve prior inventory on collection errors so GRITLock participation and
 # reconciliation targets cannot silently shrink to an empty set mid-burst.
 _RECONCILIATION_DEVICE_TYPES = ("gate", "rfid", "collector", "trigger")
-_STARTUP_TELEMETRY_DEVICE_TYPES = ("gate", "rfid", "trigger")
+_STARTUP_TELEMETRY_DEVICE_TYPES = ("gate", "rfid", "trigger", "airquality")
 _COMMAND_STATE_FIELDS = {
     "gate": "open",
     "solenoid": "state",
@@ -619,6 +619,7 @@ class GritHubCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             update_interval=timedelta(seconds=scan_interval),
         )
         self.api = api
+        self.display_snapshots: dict[tuple[str, str], dict] = {}
         self.hub_device_id: str | None = None
         self._mqtt_connected = False
         self._mqtt_connection_generation = 0
@@ -1432,13 +1433,14 @@ class GritHubCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         detail_id = _normalize_identifier(detail.get("id"))
         state = detail.get("state")
         changing = detail.get("stateChanging")
+        # The Hub removes its desired-state field when a transition settles.
         changing_to = detail.get("stateChangingTo")
         online = cls._collector_detail_online(detail)
         if (
             detail_id != requested_id
             or not isinstance(state, bool)
             or not isinstance(changing, bool)
-            or not isinstance(changing_to, bool)
+            or (changing and not isinstance(changing_to, bool))
             or not isinstance(online, bool)
         ):
             return False
@@ -2383,6 +2385,7 @@ class GritHubCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self._begin_gritlock_startup_snapshot()
         else:
             self.cancel_state_reconciliation()
+            self.display_snapshots.clear()
             self._cancel_rfid_event_refreshes()
             self._reset_gritlock_mqtt_state()
             if self.data:
@@ -2509,6 +2512,9 @@ class GritHubCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             collection = devices.get(device_type)
             if not isinstance(collection, list):
                 continue
+            if device_type == "airquality":
+                collection = [row for row in collection if isinstance(row, dict)
+                              and row.get("controlType") in {"inline", "ir", "rf"}]
             identifiers = [
                 _telemetry_identifier(device) for device in collection
             ]
@@ -2563,6 +2569,16 @@ class GritHubCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._startup_hydration = session
         semaphore = asyncio.Semaphore(_RECONCILIATION_CONCURRENCY)
 
+        async def read_display(kind, key):
+            try:
+                async with semaphore:
+                    snapshot = await self.api.get_display_snapshot(kind, key)
+            except GritHubApiError:
+                return
+            if self._startup_hydration is session and self._mqtt_connected:
+                self.display_snapshots[kind, key] = snapshot
+                self.async_update_listeners()
+
         async def request_one(
             device_type: str,
             device_id: str,
@@ -2588,17 +2604,16 @@ class GritHubCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 raise
             except Exception:
                 return False
-            if device_type in {"rfid", "trigger"}:
+            if device_type in {"rfid", "trigger", "airquality"}:
                 return True
             return await self._async_wait_startup_response(session, target)
 
         try:
             results = await asyncio.wait_for(
                 asyncio.gather(
-                    *(
-                        request_one(device_type, device_id)
-                        for device_type, device_id in targets
-                    )
+                    *(request_one(*target) for target in targets),
+                    *(read_display(*target) for target in targets
+                      if target[0] in {"gate", "airquality"}),
                 ),
                 timeout=_RECONCILIATION_PASS_TIMEOUT,
             )
@@ -2630,6 +2645,9 @@ class GritHubCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self._telemetry_request_tasks[key] = task
 
             def discard(completed: asyncio.Task[None]) -> None:
+                # A shielded reader can finish after its last waiter unloads.
+                if not completed.cancelled():
+                    completed.exception()
                 if self._telemetry_request_tasks.get(key) is completed:
                     self._telemetry_request_tasks.pop(key, None)
 
@@ -3295,6 +3313,8 @@ class GritHubCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     for identifier in _device_identifiers(device):
                         inventory.add((device_type, identifier))
             self._last_complete_inventory = frozenset(inventory)
+            for key in self.display_snapshots.keys() - inventory:
+                del self.display_snapshots[key]
 
         return data
 

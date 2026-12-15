@@ -158,6 +158,15 @@ newer, online, settled matching state. Do not assume collection data or HTTP
 success confirms the final state. If it times out, inspect the device safely
 before retrying.
 
+## Missing gate, air filter or collector readings after startup
+
+Press **Refresh All** to retry device reports and Hub reads. A gate warning
+means a fresh telemetry reply was missing. The integration can still display
+a Hub snapshot for an online device. Check the `state_source` attribute.
+A snapshot can be stale, particularly for filters whose Hub state can reflect
+the requested setting. Confirm physical conditions independently.
+A collector may omit its target when `stateChanging` is false.
+
 ## Missing or duplicate entities
 
 New devices may require an integration reload because dynamic entity discovery

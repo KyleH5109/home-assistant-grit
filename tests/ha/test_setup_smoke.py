@@ -10,6 +10,7 @@ import os
 
 
 if os.environ.get("GRIT_HUB_HA_SMOKE") == "1":
+    import asyncio
     from aiohttp import web
     import pytest
     from pytest_homeassistant.common import MockConfigEntry
@@ -59,6 +60,7 @@ if os.environ.get("GRIT_HUB_HA_SMOKE") == "1":
             )
 
         collections = {
+            "collector": [{"id": "collector-one", "displayName": "Test Collector"}],
             "gate": [{"id": "gate-one", "displayName": "Test Gate",
                       "gateClosed": 50, "gateOpen": 96, "version": "1.2.0"}],
             "airquality": [
@@ -82,7 +84,20 @@ if os.environ.get("GRIT_HUB_HA_SMOKE") == "1":
             )
             return web.json_response({"ok": True})
 
+        async def _telemetry(request):
+            return web.json_response({"success": True})
+
+        async def _detail(request):
+            key = request.match_info["key"]
+            return web.json_response({
+                "id": key, "onlineStatus": True, "state": False,
+                "gatePosition": 50, "stateChanging": False,
+            })
+
         app = web.Application()
+        app.router.add_post("/api/device/mesh-telemetry/refresh/{kind}/{key}", _telemetry)
+        for kind in ("collector", "gate", "airquality"):
+            app.router.add_get("/api/" + kind + "/{key}", _detail)
         app.router.add_get("/health-check", _health_check)
         app.router.add_get("/api/hub", _hub)
         for device_type in DEVICE_TYPES:
@@ -201,6 +216,14 @@ if os.environ.get("GRIT_HUB_HA_SMOKE") == "1":
             hub = devices.async_get(registry.async_get(hub_id).device_id)
             assert gate and hub and gate.via_device_id == hub.id
             assert gate.sw_version == "1.2.0"
+            filter_id = registry.async_get_entity_id("switch", DOMAIN, "grit_hub_airquality_air-one_filter")
+            collector_id = registry.async_get_entity_id("switch", DOMAIN, "grit_hub_collector_collector-one")
+            async with asyncio.timeout(2):
+                while hass.states.get(cover_id).state != "closed" or hass.states.get(filter_id).state != "off":
+                    await asyncio.sleep(0.01)
+            assert hass.states.get(cover_id).attributes["current_position"] == 0
+            assert hass.states.get(filter_id).attributes["state_source"] == "hub_snapshot"
+            assert hass.states.get(collector_id).state == "off"
             firmware_id = registry.async_get_entity_id("sensor", DOMAIN, firmware_uid)
             assert hass.states.get(firmware_id).state == "1.2.0"
             mqtt = entry.runtime_data.mqtt

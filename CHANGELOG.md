@@ -3,6 +3,12 @@
 All notable project changes are recorded here. This project uses semantic
 versioning for public releases.
 
+## 0.3.9 — 2026-12-14
+
+- Show the last known gate position and air filter state from an online Hub device when live reports are missing. The `state_source` attribute identifies these readings as `hub_snapshot`. Only fresh device reports can confirm gate and air filter commands.
+- Accept settled collector state when the Hub has cleared the transition target.
+- Request air filter telemetry on startup and retry device telemetry with Refresh All.
+
 ## 0.3.8 — 2026-12-14
 
 - Show the unconfirmed Trigger count only for completed Home Assistant lock or unlock commands. A reconnect no longer counts other Triggers as missing, and the count no longer ticks down as replies arrive.

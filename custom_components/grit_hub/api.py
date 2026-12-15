@@ -200,6 +200,26 @@ class GritHubApiClient:
         )
         return sanitize_collector_device_data(data)
 
+    async def get_display_snapshot(self, kind: str, identifier: str) -> dict:
+        """Read only last-known display values, never a command target."""
+        if kind not in {"gate", "airquality"}:
+            raise GritHubValidationError("Unsupported device snapshot")
+        key = _normalize_path_component(identifier, label="Device identifier")
+        row = await self.request(
+            "GET", f"/api/{kind}/{quote(key, safe='')}", timeout=REST_DISCOVERY_TIMEOUT
+        )
+        if not isinstance(row, dict) or row.get("id") != key:
+            return {}
+        if row.get("onlineStatus") is not True or row.get("isOnline") is False:
+            return {}
+        if kind == "gate":
+            position = row.get("gatePosition")
+            if type(position) in (int, float) and 0 <= position <= 100:
+                return {"position": position}
+        elif type(row.get("state")) is bool:
+            return {"state": row["state"]}
+        return {}
+
     async def request_device_telemetry(
         self,
         device_type: str,
@@ -210,6 +230,7 @@ class GritHubApiClient:
             "gate",
             "rfid",
             "trigger",
+            "airquality",
         }:
             raise GritHubValidationError("Telemetry device type is invalid")
         if not isinstance(device_id, str):
