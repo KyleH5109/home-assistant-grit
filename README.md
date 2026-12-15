@@ -43,11 +43,21 @@ See the [installation guide](docs/INSTALLATION.md) for manual installation, conf
 
 The [entity reference](docs/ENTITIES.md) lists the full set and explains where each state comes from. Some controls can operate physical equipment; check the target and site conditions before using them.
 
-### Monitoring and notifications
+### Device changes and individual locks
 
-- Use **Running** to start an automation when a tool turns on. The integration checks missing wired tool state at startup and samples current while the tool is running. If a start report was missed, use **Refresh All** to check the tool again. Short runs can end between readings. The **Current** attributes include average, minimum and maximum amps, apparent power (VA), interval duration (`powerTimeDuration` in milliseconds) and interval apparent energy (`voltAmpHours` in VAh) when reported.
+Home Assistant picks up additions and removals when the Hub refreshes its device list. A device that goes offline stays registered. Use **Refresh All** after changing the equipment on your Hub to check for changes immediately.
+
+For an online Trigger with GRITLock enabled, **Individual GRITLock** controls just that Trigger. Its read-only indicator shows the reported lock state. The system-wide **GRITLock** remains separate. An individual command needs a fresh matching response from that Trigger to confirm the change.
+
+### Tool activity and daily energy
+
+- Use **Running** to start an automation when a tool turns on. The integration checks missing wired tool state at startup and samples current while the tool is running. If a start report was missed, use **Refresh All** to check the tool again. Short runs can end between readings.
+- The **Current** attributes include average, minimum and maximum amps, apparent power (VA), interval duration (`powerTimeDuration` in milliseconds) and interval apparent energy (`voltAmpHours` in VAh) when reported.
 - **Runtime today** (hours) and **Estimated energy today** (kWh) use the Hub’s tool report and time zone. Home Assistant requests one report for all metered tools about every 15 minutes and on **Refresh All**. Values can reflect the previous day until the next refresh. The Hub account needs Reports permission. Missing tools, unsupported reports and denied requests leave values unknown.
 - The Hub estimates energy from recorded current, duration, configured voltage and phase. Actual consumption depends on power factor. The daily estimate is excluded from the Energy Dashboard.
+
+### Monitoring and notifications
+
 - Use **Battery** to create a low-battery alert for a wireless Trigger.
 - For an update notification, create an automation when **Hub software update available** turns on or **Devices with firmware updates** rises above zero. The count includes a breakdown by device type. Checks run about hourly. These sensors do not install updates.
 - Enable individual particle counts and Dylos readings in the device's entity list if you want to record them. They start disabled to limit database writes.
@@ -75,7 +85,7 @@ The card is served by the integration after Home Assistant starts. It uses the H
 
 ## Compatibility and behavior
 
-The integration's Hub routes were checked against GRIT Hub `v1.1.1197`, and its Home Assistant smoke tests ran on `2026.11.1`; the declared minimum Home Assistant version is `2026.3.0`. See [Compatibility](docs/COMPATIBILITY.md) for the tested scope.
+The original route checks used GRIT Hub `v1.1.1197`. The tool report and interval calculations were checked against Hub `v1.1.1214` source. Home Assistant smoke tests used simulated equipment on `2026.11.1` and `2026.12.2`. The declared minimum Home Assistant version is `2026.3.0`. See [Compatibility](docs/COMPATIBILITY.md) for the tested scope.
 
 The integration requires both REST and direct MQTT; HACS does not install a broker, and the Home Assistant MQTT integration is not required. REST provides authenticated discovery, reconciliation, and commands. MQTT supplies live device observations; the integration never publishes to MQTT. Gate and GRITLock command confirmation depends on fresh device state. See [Architecture](docs/ARCHITECTURE.md) for the state and confirmation rules, and [Known limitations](#known-limitations) before relying on a particular entity.
 
