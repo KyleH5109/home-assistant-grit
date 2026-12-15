@@ -647,6 +647,7 @@ class RuntimeMqttTests(unittest.IsolatedAsyncioTestCase):
                 "button",
                 "lock",
                 "number",
+                "update",
             },
         )
         self.assertEqual(coordinator.expected_mqtt_hub_id, FABRICATED_MQTT_HUB)

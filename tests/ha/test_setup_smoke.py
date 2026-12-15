@@ -88,7 +88,14 @@ if os.environ.get("GRIT_HUB_HA_SMOKE") == "1":
             return web.json_response({"success": True})
 
         async def _updates(request):
-            return web.json_response({"systemUpdateAvailable": True, "collector": None, "gate": {"count": 2}})
+            return web.json_response(request.app["offers"])
+
+        async def _versions(request):
+            return web.json_response({"devices": [{"deviceType": "gate", "version": "1.2.0"}]})
+
+        async def _start_update(request):
+            request.app["installs"].append((request.method, request.path, dict(request.query)))
+            return web.json_response({"isRunning": True})
 
         async def _daily(request):
             assert request.query["period"] == "today"
@@ -112,7 +119,18 @@ if os.environ.get("GRIT_HUB_HA_SMOKE") == "1":
         app["identity"] = {"id": _HUB_ID}
         app["collections"] = collections
         app.router.add_post("/api/device/mesh-telemetry/refresh/{kind}/{key}", _telemetry)
+        app["offers"] = {
+            "systemUpdateAvailable": True, "systemUpdateChecksum": "a" * 64,
+            "releaseNotes": "Improved reporting",
+            "releaseNotesDocument": {"to": {"version": "1.1.1200", "checksum": "a" * 64}},
+            "collector": None, "gate": {"count": 2, "data": [{"version": "1.2.1"}]},
+        }
+        app["installs"] = []
         app.router.add_get("/api/update/status", _updates)
+        app.router.add_get("/api/update/devices", _versions)
+        app.router.add_get("/api/update/hub", _start_update)
+        app.router.add_post("/api/update/gate", _start_update)
+        app.router.add_post("/api/update", _start_update)
         app.router.add_get("/api/energy/tool-energy", _daily)
         app.router.add_get("/api/trigger/tool-one", _current)
         for kind in ("collector", "gate", "airquality"):
@@ -161,8 +179,7 @@ if os.environ.get("GRIT_HUB_HA_SMOKE") == "1":
         assert next(key for key in fields if key == CONF_BASE_URL).default() == "http://workshop.local"
         hass.config_entries.flow.async_abort(result["flow_id"])
 
-    @pytest.mark.asyncio
-    async def test_setup_entry_smoke(hass, hub_server):
+    def _entry(hass, hub_server):
         base_url = str(hub_server.make_url("")).rstrip("/")
 
         entry = MockConfigEntry(
@@ -184,6 +201,81 @@ if os.environ.get("GRIT_HUB_HA_SMOKE") == "1":
             },
         )
         entry.add_to_hass(hass)
+        return entry
+
+    @pytest.mark.asyncio
+    async def test_native_updates(hass, hub_server):
+        from homeassistant.exceptions import HomeAssistantError
+
+        entry = _entry(hass, hub_server)
+        registry = er.async_get(hass)
+        installs = hub_server.app["installs"]
+        offers = hub_server.app["offers"]
+        with (
+            patch("custom_components.grit_hub.mqtt_live.GritLiveMqtt.start", _mqtt_start_smoke),
+            patch("custom_components.grit_hub.mqtt_live.GritLiveMqtt.stop", _mqtt_stop_smoke),
+        ):
+            assert await hass.config_entries.async_setup(entry.entry_id)
+            coordinator = entry.runtime_data.coordinator
+            await coordinator._update_task
+            await hass.async_block_till_done()
+
+            def uid(kind):
+                return registry.async_get_entity_id("update", DOMAIN, f"grit_hub_{entry.entry_id}_update_{kind}")
+
+            async def install(kind):
+                await hass.services.async_call("update", "install", {"entity_id": uid(kind)}, blocking=True)
+
+            hub = hass.states.get(uid("hub"))
+            assert hub.state == "on"
+            assert hub.attributes["installed_version"] == "1.1.1197"
+            assert hub.attributes["latest_version"] == "1.1.1200"
+            assert hass.states.get(uid("gate")).attributes["latest_version"] == "1.2.1"
+            assert not installs
+            hub_server.app["identity"]["id"] = "d" * 32
+            with pytest.raises(HomeAssistantError, match="identity changed"):
+                await install("hub")
+            assert not installs
+            hub_server.app["identity"]["id"] = _HUB_ID
+            offers["systemUpdateChecksum"] = "b" * 64
+            with pytest.raises(HomeAssistantError, match="release changed"):
+                await install("hub")
+            assert not installs
+            offers["systemUpdateChecksum"] = "a" * 64
+            await coordinator._check_updates()
+            await install("hub")
+            assert installs == [("GET", "/api/update/hub", {"checksum": "a" * 64})]
+            assert hass.states.get(uid("hub")).attributes["in_progress"]
+            offers["systemUpdateInProgress"] = True
+            await coordinator._check_updates()
+            with pytest.raises(HomeAssistantError):
+                await install("gate")
+            from custom_components.grit_hub.api import GritHubApiError
+            with patch.object(coordinator.api, "request", side_effect=GritHubApiError("restarting")):
+                await coordinator._check_updates()
+                assert hass.states.get(uid("hub")).state == "unavailable"
+                assert coordinator._update_poll is not None
+            offers.update(systemUpdateInProgress=False, systemUpdateAvailable=False)
+            await coordinator._check_updates()
+            assert hass.states.get(uid("hub")).state == "off"
+            await install("gate")
+            assert installs[-1] == ("POST", "/api/update/gate", {})
+            offers["gate"].update(updateIsRunning=True, percentComplete=37)
+            await coordinator._check_updates()
+            assert hass.states.get(uid("gate")).attributes["in_progress"]
+            assert hass.states.get(uid("gate")).attributes["update_percentage"] == 37
+            offers["gate"]["updateIsRunning"] = False
+            await coordinator._check_updates()
+            await hass.services.async_call(DOMAIN, "update_all_firmware",
+                {"config_entry_id": entry.entry_id}, blocking=True)
+            assert installs[-1] == ("POST", "/api/update", {})
+            assert len(installs) == 3
+            assert await hass.config_entries.async_unload(entry.entry_id)
+            assert coordinator._update_poll is None
+
+    @pytest.mark.asyncio
+    async def test_setup_entry_smoke(hass, hub_server):
+        entry = _entry(hass, hub_server)
         registry = er.async_get(hass)
         signal_uid = f"grit_hub_{entry.entry_id}_gate_gate-one_mqtt_rssi"
         firmware_uid = f"grit_hub_{entry.entry_id}_gate_gate-one_mqtt_firmware"
@@ -261,6 +353,7 @@ if os.environ.get("GRIT_HUB_HA_SMOKE") == "1":
                 while hass.states.get(cover_id).state != "closed" or hass.states.get(filter_id).state != "off":
                     await asyncio.sleep(0.01)
             assert hass.states.get(cover_id).attributes["current_position"] == 0
+            assert hass.states.get(cover_id).attributes["icon"] == "grit:gate"
             assert hass.states.get(filter_id).attributes["state_source"] == "hub_snapshot"
             assert hass.states.get(collector_id).state == "off"
             firmware_id = registry.async_get_entity_id("sensor", DOMAIN, firmware_uid)

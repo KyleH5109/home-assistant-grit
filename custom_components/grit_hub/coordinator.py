@@ -13,6 +13,7 @@ from typing import Any, Callable
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
 from .api import GritHubApiClient, GritHubApiError
+from .updates import Updates
 from .const import (
     DEVICE_TYPES,
     DOMAIN,
@@ -645,6 +646,12 @@ class GritHubCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         )
         self.api = api
         self.update_status = None
+        self.updates = None
+        self.update_lock = asyncio.Lock()
+        self.update_requested = None
+        self._update_deadline = 0.0
+        self._update_reconnecting = False
+        self._update_poll = None
         self._update_task = None
         self._next_update_check = 0.0
         self.daily_tools = {}
@@ -2477,6 +2484,9 @@ class GritHubCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._idle_checks.clear()
         if self._update_task:
             tasks.append(self._update_task)
+        if self._update_poll:
+            self._update_poll.cancel()
+            self._update_poll = None
         if self._daily_task:
             tasks.append(self._daily_task)
         for pending in tasks:
@@ -3235,7 +3245,7 @@ class GritHubCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
     def monitor_tools(self, *, refresh_idle=False):
         """Start one reader for each active tool and seed missing state once."""
-        if (self.mqtt_connected and time.monotonic() >= self._next_update_check
+        if (self.mqtt_connected and (refresh_idle or time.monotonic() >= self._next_update_check)
                 and (self._update_task is None or self._update_task.done())):
             self._next_update_check = time.monotonic() + 3600
             self._update_task = asyncio.create_task(self._check_updates())
@@ -3325,26 +3335,58 @@ class GritHubCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.daily_tools = daily
         self.async_update_listeners()
 
+    def _poll_updates(self):
+        self._update_poll = None
+        if self._update_task is None or self._update_task.done():
+            self._update_task = asyncio.create_task(self._check_updates())
+
     async def _check_updates(self):
+        async with self.update_lock:
+            await self.read_updates()
+
+    def update_accepted(self, kind):
+        # The Hub queues work before its status endpoint shows activity.
+        self.update_requested = kind
+        self._update_deadline = time.monotonic() + 90
+        self._schedule_update_poll()
+
+    def _schedule_update_poll(self):
+        if self._update_poll:
+            self._update_poll.cancel()
+            self._update_poll = None
+        if self._update_reconnecting or self.update_requested or (self.updates and self.updates.running):
+            self._update_poll = asyncio.get_running_loop().call_later(15, self._poll_updates)
+        self.async_update_listeners()
+
+    async def read_updates(self):
+        """Read without retrying installs. Inventory polling handles reconnection."""
         try:
             result = await self.api.request("GET", "/api/update/status", timeout=20)
         except GritHubApiError:
             result = None
-        self.update_status = None
-        if isinstance(result, dict) and type(result.get("systemUpdateAvailable")) is bool:
-            counts = {}
-            for family in (*DEVICE_TYPES, "gateway", "velocity", "outlet"):
-                # The Hub serializes families with no firmware offers as null.
-                if result.get(family) is None:
-                    continue
-                group = result[family]
-                count = group.get("count") if isinstance(group, dict) else None
-                if type(count) is not int or not 0 <= count <= 10000:
-                    break
-                counts[family] = count
-            else:
-                self.update_status = (result["systemUpdateAvailable"], counts)
-        self.async_update_listeners()
+        status = Updates.parse(result)
+        if status is not None:
+            self._update_reconnecting = False
+        elif self.updates and self.updates.running:
+            self._update_reconnecting = True
+            self._update_deadline = time.monotonic() + 300
+        elif self._update_reconnecting and time.monotonic() >= self._update_deadline:
+            self._update_reconnecting = False
+        if status and (any(status.counts.values()) or status.running or self.update_requested
+                       or (self.updates and self.updates.running)):
+            try:
+                status.read_versions(await self.api.request("GET", "/api/update/devices", timeout=10))
+            except GritHubApiError:
+                pass
+        self.updates = status
+        self.update_status = (status.offered, status.counts) if status else None
+        if self.update_requested and (
+            time.monotonic() >= self._update_deadline
+            or (status and (status.running or not status.available(self.update_requested)))
+        ):
+            self.update_requested = None
+        self._next_update_check = time.monotonic() + (3600 if status else 60)
+        self._schedule_update_poll()
 
     async def _async_update_data(self) -> dict[str, Any]:
         self._refresh_sequence += 1

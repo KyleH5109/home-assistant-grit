@@ -297,3 +297,8 @@ No MQTT publishing service or general arbitrary-endpoint service exists.
 
 See [Architecture](ARCHITECTURE.md), [Troubleshooting](TROUBLESHOOTING.md), or
 return to the [README](../README.md).
+
+## Software and firmware
+
+The `update` platform offers Hub software and family-wide firmware installs.
+Use the administrator action **Update all device firmware** for all eligible families.

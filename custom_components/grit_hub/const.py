@@ -45,6 +45,7 @@ PLATFORMS = [
     "button",
     "lock",
     "number",
+    "update",
 ]
 
 # Device collections discovered by the API. The integration will create entities
