@@ -8,7 +8,7 @@ Bring GRIT Hub gates, RFiD readers, GRITLock, and connected equipment into Home 
 
 **[Install with HACS](#install-with-hacs) Â· [Supported entities](#what-you-get) Â· [Compatibility](docs/COMPATIBILITY.md) Â· [Troubleshooting](docs/TROUBLESHOOTING.md)**
 
-This source targets `v0.5.1`. See the [latest published release](https://github.com/gritautomationinc/home-assistant-grit/releases/latest) for release notes. This project remains a HACS Custom Repository. It is not listed in the default HACS catalogue.
+This source targets `v0.5.2`. See the [latest published release](https://github.com/gritautomationinc/home-assistant-grit/releases/latest) for release notes. This project remains a HACS Custom Repository. It is not listed in the default HACS catalogue.
 
 ## Install with HACS
 
@@ -78,7 +78,7 @@ Run and interval reports look back 48 hours. Check **startedAt**, **endedAt**, *
 
 ### Install Hub software and device firmware
 
-Open **Settings > Updates** as a Home Assistant administrator. Each GRIT update shows its device type icon. Choose the GRIT update you want and review the offer before selecting **Install**. Installing the Home Assistant integration itself leaves the Hub and its devices unchanged.
+Open **Settings > Updates** as a Home Assistant administrator. Each GRIT update shows a larger, locally bundled SVG image for its device type. Choose the GRIT update you want and review the offer before selecting **Install**. Installing the Home Assistant integration itself leaves the Hub and its devices unchanged.
 
 | Select | What it updates |
 | --- | --- |

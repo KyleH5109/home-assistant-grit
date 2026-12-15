@@ -3,6 +3,10 @@
 All notable project changes are recorded here. This project uses semantic
 versioning for public releases.
 
+## 0.5.2 — 2026-12-15
+
+- Enlarge GRIT device artwork in Home Assistant Updates by using the full image slot for each device family. Other entity icons keep their existing size.
+
 ## 0.5.1 — 2026-12-15
 
 - Show device-specific icons in Home Assistant Updates and the Hub's servo current warning on Gates.
