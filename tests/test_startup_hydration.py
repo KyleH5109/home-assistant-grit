@@ -319,6 +319,24 @@ class StartupHydrationTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(instance.rfid_state_generation("one"), newer)
                 self.assertIs(sensor.is_on, online)
 
+    async def test_snapshot_expires_on_recalibration_and_offline(self):
+        row = {"id": "g", "gateClosed": 50, "gateOpen": 70, "onlineStatus": True}
+        instance, api = self.coordinator({"gate": [row]})
+        instance.set_mqtt_connected(True)
+        cover = COVER_MODULE.GritHubGateCover(instance, "gate", row)
+        instance.display_snapshots["gate", "g"] = {"position": 70}
+        self.assertEqual(cover.current_cover_position, 100)
+        api.collections["gate"] = [dict(row, gateClosed=70, gateOpen=50)]
+        api.collection_errors.add("rfid")
+        instance.data = await instance._async_update_data()
+        self.assertIsNone(cover.current_cover_position)
+        self.assertIsNone(cover.is_closed)
+        instance.display_snapshots["gate", "g"] = {"position": 50}
+        api.collections["gate"][0]["onlineStatus"] = False
+        instance.data = await instance._async_update_data()
+        self.assertIsNone(cover.current_cover_position)
+        self.assertFalse(instance.display_snapshots)
+
     async def test_gate_percentage_tracks_the_observation_and_calibration(self):
         instance, api = self.coordinator({"gate": [
             {"id": "g", "gateClosed": 50, "gateOpen": 70}
