@@ -153,7 +153,13 @@ class GritHubAirFilterSwitch(GritHubEntity, SwitchEntity):
     @property
     def is_on(self):
         state = self.mqtt_state.get("state")
-        return state if isinstance(state, bool) else None
+        return state if isinstance(state, bool) else self.display_snapshot.get("state")
+
+    @property
+    def extra_state_attributes(self):
+        if "state" not in self.mqtt_state and self.display_snapshot:
+            return {"state_source": "hub_snapshot"}
+        return None
 
     async def async_turn_on(self, **kwargs):
         await self._async_set_state(True)

@@ -362,6 +362,8 @@ class FakeCoordinator:
         return row.get("state")
 
     update_status = None
+
+    display_snapshots = {}
     hub_device_id = "hub-registry-id"
 
     def async_add_listener(self, listener):

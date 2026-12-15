@@ -126,6 +126,14 @@ class GritHubEntity(CoordinatorEntity):
         return state if isinstance(state, dict) else {}
 
     @property
+    def display_snapshot(self) -> dict:
+        """Keep Hub display data separate from all MQTT confirmation paths."""
+        if self.current_device_observation is None or not self.live_available:
+            return {}
+        key = (self.device_type, str(self._device_id))
+        return self.coordinator.display_snapshots.get(key, {})
+
+    @property
     def firmware_version(self) -> str | None:
         """Use the Hub inventory until the device reports its firmware."""
         version = self.mqtt_state.get("firmware_version")

@@ -63,6 +63,23 @@ API = _load_api()
 
 
 class ApiHubTests(unittest.TestCase):
+    def test_snapshot_requires_matching_online_device_and_observed_fields(self):
+        client = self.client()
+        row = {"id": "one", "onlineStatus": True, "state": False, "gatePosition": 68}
+        for kind, changes, expected in (
+            ("gate", {}, {"position": 68}),
+            ("airquality", {}, {"state": False}),
+            ("gate", {"gatePosition": True, "newGatePosition": 90}, {}),
+            ("gate", {"gatePosition": 101}, {}),
+            ("airquality", {"state": None, "desiredState": True}, {}),
+            ("gate", {"onlineStatus": False}, {}),
+            ("gate", {"id": "other"}, {}),
+        ):
+            async def request(*args, **kwargs):
+                return {**row, **changes}
+            client.request = request
+            self.assertEqual(asyncio.run(client.get_display_snapshot(kind, "one")), expected)
+
     def test_gate_calibration_and_device_metadata_are_bounded(self):
         raw = {"gateClosed": 50, "gateOpen": 96, "version": "1.2.3", "onlineStatus": False}
         self.assertEqual(API.sanitize_device_data(raw, device_type="gate"), raw)

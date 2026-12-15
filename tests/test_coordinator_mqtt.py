@@ -161,6 +161,9 @@ class FakeApi:
             )
         return deepcopy(self.hub)
 
+    async def get_display_snapshot(self, kind, identifier):
+        return {}
+
     async def get_collection(self, device_type):
         if device_type in self.collection_errors:
             raise coordinator_module.GritHubApiError(

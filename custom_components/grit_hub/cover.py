@@ -60,9 +60,15 @@ class GritHubGateCover(GritHubEntity, CoverEntity):
         return self.live_available
 
     @property
+    def _display_position(self):
+        live = self.mqtt_state
+        if "position" in live or "open" in live:
+            return live.get("position")
+        return self.display_snapshot.get("position")
+
+    @property
     def current_cover_position(self):
-        mqtt_state = self.mqtt_state
-        percent = _bounded_position(mqtt_state.get("position"), self.current_device)
+        percent = _bounded_position(self._display_position, self.current_device)
         # An explicit state wins over a conflicting endpoint in the same frame.
         if (percent == 100 and self.is_closed is True) or (
             percent == 0 and self.is_closed is False
@@ -78,13 +84,19 @@ class GritHubGateCover(GritHubEntity, CoverEntity):
             if not isinstance(open_state, bool):
                 return None
             return not open_state
-
+        position = self._display_position
+        closed = self.current_device.get("gateClosed")
+        opened = self.current_device.get("gateOpen")
+        if position is not None and closed is not None and opened is not None and closed != opened:
+            return abs(position - closed) <= abs(position - opened)
         return None
 
     @property
     def extra_state_attributes(self):
         attributes = self.diagnostic_attributes
         attributes.pop("state", None)
+        if "position" not in self.mqtt_state and "open" not in self.mqtt_state and self.display_snapshot:
+            attributes["state_source"] = "hub_snapshot"
         return attributes
 
     async def async_open_cover(self, **kwargs):

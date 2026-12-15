@@ -652,6 +652,8 @@ class GritHubCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._tool_snapshot = {}
         self._meter_interval = scan_interval
         self._live_trigger_locks = {}
+
+        self.display_snapshots: dict[tuple[str, str], dict] = {}
         self.hub_device_id: str | None = None
         self._mqtt_connected = False
         self._mqtt_connection_generation = 0
@@ -2419,6 +2421,7 @@ class GritHubCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self._begin_gritlock_startup_snapshot()
         else:
             self.cancel_state_reconciliation()
+            self.display_snapshots.clear()
             self._cancel_rfid_event_refreshes()
             self._reset_gritlock_mqtt_state()
             self._tool_snapshot.clear()
@@ -2613,6 +2616,16 @@ class GritHubCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._startup_hydration = session
         semaphore = asyncio.Semaphore(_RECONCILIATION_CONCURRENCY)
 
+        async def read_display(kind, key):
+            try:
+                async with semaphore:
+                    snapshot = await self.api.get_display_snapshot(kind, key)
+            except GritHubApiError:
+                return
+            if self._startup_hydration is session and self._mqtt_connected:
+                self.display_snapshots[kind, key] = snapshot
+                self.async_update_listeners()
+
         async def request_one(
             device_type: str,
             device_id: str,
@@ -2645,10 +2658,9 @@ class GritHubCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         try:
             results = await asyncio.wait_for(
                 asyncio.gather(
-                    *(
-                        request_one(device_type, device_id)
-                        for device_type, device_id in targets
-                    )
+                    *(request_one(*target) for target in targets),
+                    *(read_display(*target) for target in targets
+                      if target[0] in {"gate", "airquality"}),
                 ),
                 timeout=_RECONCILIATION_PASS_TIMEOUT,
             )
@@ -3458,6 +3470,8 @@ class GritHubCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     for identifier in _device_identifiers(device):
                         inventory.add((device_type, identifier))
             self._last_complete_inventory = frozenset(inventory)
+            for key in self.display_snapshots.keys() - inventory:
+                del self.display_snapshots[key]
 
         return data
 
