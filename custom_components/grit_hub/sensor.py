@@ -74,6 +74,12 @@ async def async_setup_entry(hass, entry, async_add_entities):
                             for key, name in (("sensorCurrent", "Current"), ("activationCurrent", "Activation current")):
                                 entities.append(GritHubMeasurementSensor(
                                     coordinator, entry.entry_id, dev_type, dev, key, name, "A", SensorDeviceClass.CURRENT))
+                            for key, name, unit in (
+                                ("runtimeHours", "Runtime today", "h"),
+                                ("kwh", "Estimated energy today", "kWh"),
+                            ):
+                                entities.append(GritHubMeasurementSensor(
+                                    coordinator, entry.entry_id, dev_type, dev, key, name, unit, None))
                     candidates.append(GritHubGenericDeviceSensor(coordinator, dev_type, dev))
                     for field, name, unit, device_class in ENVIRONMENTAL_SENSORS.get(
                         dev_type, ()
@@ -289,6 +295,9 @@ class GritHubMeasurementSensor(GritHubEntity, SensorEntity):
         self._attr_name = name
         self._attr_native_unit_of_measurement = unit
         self._attr_device_class = device_class
+        if field in {"runtimeHours", "kwh"}:
+            # Daily Hub report snapshots are not cumulative meter readings.
+            self._attr_state_class = None
         if field in COUNTS or field in {"dylos05", "dylos25"}:
             self._attr_entity_registry_enabled_default = False
 
@@ -300,6 +309,8 @@ class GritHubMeasurementSensor(GritHubEntity, SensorEntity):
                     return None
             elif not supports_current(self.current_device):
                 return None
+            elif self._field in {"runtimeHours", "kwh"}:
+                return self.coordinator.daily_tools.get(str(self._device_id), {}).get(self._field)
         if self.device_type == "trigger" and self._field == "sensorCurrent":
             running = self.coordinator.tool_running(self.current_device)
             if running is False:
@@ -321,6 +332,8 @@ class GritHubMeasurementSensor(GritHubEntity, SensorEntity):
 
     @property
     def available(self):
+        if self._field in {"runtimeHours", "kwh"}:
+            return self.coordinator.last_update_success and self.coordinator.inventory_verified
         return self.live_available and self.native_value is not None
 
 

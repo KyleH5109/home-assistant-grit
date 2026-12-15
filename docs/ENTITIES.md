@@ -263,7 +263,10 @@ exposed.
 
 A Trigger's Running sensor uses device reports and a one-time detail read if
 the initial running state is missing. Active wired tools expose current and
-available minimum, maximum, average and apparent power attributes. Activation
+available minimum, maximum, average, apparent power, interval duration (ms)
+and interval apparent energy (VAh) attributes. Runtime today (h) and
+Estimated energy today (kWh) come from the Hub's daily tool report.
+They persist when the tool stops and use the Hub's time zone. Activation
 current is the configured threshold. Wireless SWITCH devices report battery
 percentage. The individual lock control keeps the existing lock indicator.
 Only a fresh matching completion from that Trigger on the same connection

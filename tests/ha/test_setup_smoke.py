@@ -90,8 +90,16 @@ if os.environ.get("GRIT_HUB_HA_SMOKE") == "1":
         async def _updates(request):
             return web.json_response({"systemUpdateAvailable": True, "gate": {"count": 2}})
 
+        async def _daily(request):
+            assert request.query["period"] == "today"
+            return web.json_response({"tools": [
+                {"toolId": "tool-one", "runtimeHours": 1.25, "kwh": 0.75},
+                {"toolId": "other", "runtimeHours": 9, "kwh": 99},
+            ]})
+
         async def _current(request):
-            return web.json_response({"id": "tool-one", "sensorCurrent": 3.75, "sensorMaxCurrent": 6.0, "state": True})
+            return web.json_response({"id": "tool-one", "sensorCurrent": 3.75, "sensorMaxCurrent": 6.0,
+                                      "powerTimeDuration": 60000, "voltAmpHours": 7.5, "state": True})
 
         async def _detail(request):
             key = request.match_info["key"]
@@ -105,6 +113,7 @@ if os.environ.get("GRIT_HUB_HA_SMOKE") == "1":
         app["collections"] = collections
         app.router.add_post("/api/device/mesh-telemetry/refresh/{kind}/{key}", _telemetry)
         app.router.add_get("/api/update/status", _updates)
+        app.router.add_get("/api/energy/tool-energy", _daily)
         app.router.add_get("/api/trigger/tool-one", _current)
         for kind in ("collector", "gate", "airquality"):
             app.router.add_get("/api/" + kind + "/{key}", _detail)
@@ -354,10 +363,20 @@ if os.environ.get("GRIT_HUB_HA_SMOKE") == "1":
                     await asyncio.sleep(0.01)
             await hass.async_block_till_done()
             assert hass.states.get(current).attributes["sensorMaxCurrent"] == 6.0
+            assert hass.states.get(current).attributes["powerTimeDuration"] == 60000
+            assert hass.states.get(current).attributes["voltAmpHours"] == 7.5
+            await coordinator._daily_task
+            runtime = entity_id("sensor", "trigger_tool-one_runtimeHours")
+            energy = entity_id("sensor", "trigger_tool-one_kwh")
+            assert hass.states.get(runtime).state == "1.25"
+            assert hass.states.get(energy).state == "0.75"
+            assert "state_class" not in hass.states.get(energy).attributes
             assert registry.async_get(entity_id("sensor", "airquality_air-one_num03")).disabled
             assert registry.async_get(entity_id("sensor", "airquality_air-one_dylos25")).disabled
             coordinator.handle_mqtt_message(_HUB_ID, "trigger", "tool-one", "st", {"s": 0})
             assert hass.states.get(current).state == "0"
+            assert "voltAmpHours" not in hass.states.get(current).attributes
+            assert hass.states.get(energy).state == "0.75"
             # A missed start has no inventory field. Explicit refresh reads it once.
             refresh_id = registry.async_get_entity_id("button", DOMAIN, "grit_hub_refresh_all")
             await hass.services.async_call("button", "press", {"entity_id": refresh_id}, blocking=True)

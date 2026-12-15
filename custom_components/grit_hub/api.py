@@ -187,9 +187,10 @@ class GritHubApiClient:
         state = row.get("state")
         readings = {}
         for field in ("sensorCurrent", "sensorAvgCurrent", "sensorMinCurrent",
-                      "sensorMaxCurrent", "voltAmps"):
+                      "sensorMaxCurrent", "voltAmps", "voltAmpHours", "powerTimeDuration"):
             value = row.get(field)
-            if type(value) in (int, float) and 0 <= value <= 1_000_000:
+            limit = 86_400_000 if field == "powerTimeDuration" else 1_000_000
+            if type(value) in (int, float) and 0 <= value <= limit:
                 readings[field] = value
         return (state if type(state) is bool else None), readings
 

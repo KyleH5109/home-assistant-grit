@@ -335,6 +335,23 @@ class GritlockPipelineTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(instance._idle_checks)
         await instance.async_stop_state_reconciliation()
 
+    async def test_daily_report_errors_and_missing_tools_do_not_report_zero(self):
+        instance = self.coordinator(coordinator_tests._device_map())
+        instance.api.request = mock.AsyncMock(return_value={"tools": [
+            {"toolId": "one", "runtimeHours": 0, "kwh": 1.25},
+            {"toolId": "two", "runtimeHours": True, "kwh": -1}, None,
+        ]})
+        await instance._read_daily_tools()
+        self.assertEqual(instance.daily_tools["one"], {"runtimeHours": 0, "kwh": 1.25})
+        self.assertEqual(instance.daily_tools["two"], {})
+        instance.api.request.side_effect = coordinator_module.GritHubApiError("denied")
+        await instance._read_daily_tools()
+        self.assertEqual(instance.daily_tools, {})
+        instance.api.request.side_effect = None
+        instance.api.request.return_value = {"tools": [{"toolId": "two", "kwh": 2}]}
+        await instance._read_daily_tools()
+        self.assertEqual(instance.daily_tools, {"two": {"kwh": 2}})
+
     async def test_running_tools_cancel_late_samples_and_ignore_commands(self):
         devices = coordinator_tests._device_map()
         devices["trigger"] = [

@@ -647,6 +647,9 @@ class GritHubCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.update_status = None
         self._update_task = None
         self._next_update_check = 0.0
+        self.daily_tools = {}
+        self._daily_task = None
+        self._next_daily_check = 0.0
         self._meter_slots = asyncio.Semaphore(4)
         self._meters = {}
         self._idle_checks = {}
@@ -2474,6 +2477,8 @@ class GritHubCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._idle_checks.clear()
         if self._update_task:
             tasks.append(self._update_task)
+        if self._daily_task:
+            tasks.append(self._daily_task)
         for pending in tasks:
             pending.cancel()
         if tasks:
@@ -3236,6 +3241,12 @@ class GritHubCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self._update_task = asyncio.create_task(self._check_updates())
         active = set()
         rows = self.data.get("devices", {}).get("trigger", [])
+        if (self.inventory_verified and self.last_update_success
+                and (refresh_idle or time.monotonic() >= self._next_daily_check)
+                and (self._daily_task is None or self._daily_task.done())
+                and any(supports_current(row) for row in rows)):
+            self._next_daily_check = time.monotonic() + 900
+            self._daily_task = asyncio.create_task(self._read_daily_tools())
         known = {_telemetry_identifier(row) for row in rows}
         for key in self._tool_snapshot.keys() - known:
             self._tool_snapshot.pop(key)
@@ -3291,6 +3302,28 @@ class GritHubCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self.tool_currents[key] = value if observed <= before else {}
             self.async_update_listeners()
             await asyncio.sleep(self._meter_interval)
+
+    async def _read_daily_tools(self):
+        """Use the Hub's local day and recorded intervals, independent of live samples."""
+        try:
+            result = await self.api.request(
+                "GET", "/api/energy/tool-energy", params={"period": "today"}, timeout=20
+            )
+        except GritHubApiError:
+            result = None
+        tools = result.get("tools") if isinstance(result, dict) else None
+        daily = {}
+        if isinstance(tools, list):
+            for row in tools:
+                key = row.get("toolId") if isinstance(row, dict) else None
+                if not isinstance(key, str) or not key:
+                    continue
+                daily[key] = {
+                    field: value for field in ("runtimeHours", "kwh")
+                    if type(value := row.get(field)) in (int, float) and 0 <= value < float("inf")
+                }
+        self.daily_tools = daily
+        self.async_update_listeners()
 
     async def _check_updates(self):
         try:
