@@ -22,6 +22,10 @@ sanitized observations without assigning one protocol universal authority.
 
 ## Configuration and discovery
 
+Local Zeroconf discovery uses `_grit._tcp.local.` to suggest the Hub URL.
+The authenticated identity also matches existing entries by MQTT Hub ID.
+An announcement never changes a saved address.
+
 The normal config flow accepts an API base URL, raw opaque bearer token, and API
 certificate-verification choice. The token is validated without trimming or
 format assumptions and is sent only in the `Authorization` header. A bounded
@@ -88,6 +92,13 @@ sanitization. Complete topics, broker addresses, hub/device IDs, credentials,
 and payload bodies are not logged or retained.
 
 ## Coordinator and reconciliation
+
+Platforms subscribe to the shared inventory. Each successful device list
+updates membership for that family. Failed lists retain prior membership.
+One reader per running wired Trigger uses the configured scan interval,
+with up to four concurrent reads. Stopping cancels that reader and discards
+any late response. Update status uses a separate hourly read so a slow
+release check does not delay inventory or MQTT processing.
 
 A normal poll defaults to 30 seconds. REST inventory remains bounded and the
 last valid sanitized data is preserved when a particular refresh fails. MQTT

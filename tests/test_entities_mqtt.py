@@ -74,6 +74,8 @@ class SensorEntity:
 
 
 class SensorDeviceClass:
+    CURRENT = "current"
+    BATTERY = "battery"
     SIGNAL_STRENGTH = "signal_strength"
     TIMESTAMP = "timestamp"
     TEMPERATURE = "temperature"
@@ -352,6 +354,19 @@ class FakeApi:
 
 
 class FakeCoordinator:
+    inventory_verified = True
+    @property
+    def platform_inventory(self):
+        return {kind: {str(obj_id(row)) for row in rows} for kind, rows in self.data["devices"].items()}
+
+    last_complete_inventory = None
+    tool_currents = {}
+
+    def tool_running(self, row):
+        return row.get("state")
+
+    update_status = None
+
     display_snapshots = {}
     hub_device_id = "hub-registry-id"
 

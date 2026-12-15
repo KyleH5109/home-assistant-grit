@@ -98,6 +98,8 @@
       "invalid_mqtt_keepalive": "Enter an MQTT keepalive from 1 to 65535 seconds."
     },
     "abort": {
+      "not_hub": "This service does not identify a GRIT Hub.",
+      "cannot_connect": "The advertised Hub address is invalid.",
       "reauth_successful": "The MQTT login was updated.",
       "already_configured": "This GRIT Hub is already configured.",
       "reconfigure_successful": "The GRIT Hub configuration was updated."

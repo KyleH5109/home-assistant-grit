@@ -18,6 +18,7 @@ from .const import (
     DOMAIN,
     REST_DISCOVERY_TIMEOUT,
     SWITCH_DEVICE_TYPES,
+    supports_current,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -51,6 +52,10 @@ _ORDERING_CATEGORIES = (
     "gate", "state", "online", "rssi", "direct_rssi", "firmware", "measurement"
 )
 _MEASUREMENT_LIMITS = {
+    **{key: (0, 1_000_000_000) for key in
+       ("num03", "num05", "num1", "num25", "num5", "num10", "dylos05", "dylos25")},
+    "batteryLevel": (0, 100),
+    "sensorCurrent": (0, 1_000_000),
     "density01": (0, 1_000_000),
     "density25": (0, 1_000_000),
     "density4": (0, 1_000_000),
@@ -531,12 +536,32 @@ def _payload_state(
         if state is not _INVALID:
             updates["state"] = state
 
+    if device_type == "trigger" and root_message_type in {"st", "sts", "tel"}:
+        running = _first_valid(payload, ("s", "state"), _strict_binary_bool)
+        if running is not _INVALID:
+            updates["state"] = running
+        battery = _bounded_number(payload.get("b", payload.get("batteryLevel")), 0, 100)
+        if battery is not _INVALID:
+            updates["batteryLevel"] = battery
+
     if device_type == "airquality":
+        if root_message_type in {"st", "sts", "q", "tel", "pwr"}:
+            for key, compact in (("sensorCurrent", "c"), ("dylos05", "dylos05"), ("dylos25", "dylos25")):
+                value = _bounded_number(payload.get(key, payload.get(compact)), *_MEASUREMENT_LIMITS[key])
+                if value is not _INVALID:
+                    updates[key] = value
         if root_message_type in {"st", "sts"}:
             state = _first_valid(payload, ("state", "s"), _strict_bool)
             if state is not _INVALID:
                 updates["state"] = state
         if root_message_type == "q":
+            counts = payload.get("numberConcentration", payload.get("nc"))
+            if isinstance(counts, list) and len(counts) in (6, 8):
+                keys = ("num03", "num05", "num1", "num25", "num5", "num10", "dylos05", "dylos25")
+                for key, raw in zip(keys, counts):
+                    value = _bounded_number(raw, *_MEASUREMENT_LIMITS[key])
+                    if value is not _INVALID:
+                        updates[key] = value
             particles = payload.get("particulateMatter", payload.get("pm"))
             if isinstance(particles, list) and len(particles) in {3, 4}:
                 keys = (
@@ -619,6 +644,20 @@ class GritHubCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             update_interval=timedelta(seconds=scan_interval),
         )
         self.api = api
+        self.update_status = None
+        self._update_task = None
+        self._next_update_check = 0.0
+        self.daily_tools = {}
+        self._daily_task = None
+        self._next_daily_check = 0.0
+        self._meter_slots = asyncio.Semaphore(4)
+        self._meters = {}
+        self._idle_checks = {}
+        self.tool_currents = {}
+        self._tool_snapshot = {}
+        self._meter_interval = scan_interval
+        self._live_trigger_locks = {}
+
         self.display_snapshots: dict[tuple[str, str], dict] = {}
         self.hub_device_id: str | None = None
         self._mqtt_connected = False
@@ -658,6 +697,8 @@ class GritHubCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._rfid_event_in_flight: set[str] = set()
         self._rfid_event_trailing: set[str] = set()
         self._mqtt_state_waiters: set[asyncio.Future[None]] = set()
+        self.platform_inventory = {}
+        self.inventory_verified = False
         self._last_complete_inventory: frozenset[tuple[str, str]] | None = None
         self._expected_mqtt_hub_id = (
             None
@@ -1804,6 +1845,7 @@ class GritHubCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._cancel_gritlock_settle_task()
         self._gritlock_live_burst = None
         self._trigger_lock_reports.clear()
+        self._live_trigger_locks.clear()
         self._gritlock_status_snapshot.clear()
         self._gritlock_state_observation = None
 
@@ -2388,9 +2430,12 @@ class GritHubCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self.display_snapshots.clear()
             self._cancel_rfid_event_refreshes()
             self._reset_gritlock_mqtt_state()
+            self._tool_snapshot.clear()
             if self.data:
                 for trigger in self.data.get("devices", {}).get("trigger", []):
                     trigger.pop("gritLockState", None)
+                    trigger.get(MQTT_STATE_KEY, {}).pop("state", None)
+                    trigger.pop("state", None)
             self._wake_mqtt_state_waiters()
         self.async_update_listeners()
         return True
@@ -2427,6 +2472,17 @@ class GritHubCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     async def async_stop_state_reconciliation(self) -> None:
         """Cancel and await telemetry work during unload or failed setup."""
         self._reconciliation_enabled = False
+        tasks = list(self._meters.values())
+        self._meters.clear()
+        self._idle_checks.clear()
+        if self._update_task:
+            tasks.append(self._update_task)
+        if self._daily_task:
+            tasks.append(self._daily_task)
+        for pending in tasks:
+            pending.cancel()
+        if tasks:
+            await asyncio.gather(*tasks, return_exceptions=True)
         startup_task = self._gritlock_startup_task
         self.cancel_state_reconciliation()
         event_tasks = tuple(set(self._rfid_event_tasks.values()))
@@ -2810,6 +2866,7 @@ class GritHubCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         after_connection_generation: int,
         after_receive_sequence: int,
         timeout: float,
+        trigger_id: str | None = None,
     ) -> bool:
         """Wait for one fresh live /gl-d observation on this connection."""
         if (
@@ -2839,6 +2896,11 @@ class GritHubCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 != after_connection_generation
             ):
                 return False
+            if trigger_id is not None:
+                report = self._live_trigger_locks.get(trigger_id)
+                if report is None or report.receive_sequence <= after_receive_sequence:
+                    return None
+                return report.explicitly_participating is not False and report.locked is expected
             observation = self._gritlock_state_observation
             if (
                 observation is None
@@ -3003,6 +3065,7 @@ class GritHubCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             received_monotonic=now,
         )
         self._trigger_lock_reports[trigger_id] = burst.observations[trigger_id]
+        self._live_trigger_locks[trigger_id] = burst.observations[trigger_id]
         burst.last_received_monotonic = now
         self._ensure_gritlock_settle_task(burst)
         self._wake_mqtt_state_waiters()
@@ -3163,6 +3226,125 @@ class GritHubCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.async_update_listeners()
         return True
 
+    def tool_running(self, row):
+        live = row.get(MQTT_STATE_KEY, {})
+        if row.get("onlineStatus") is False or live.get("online") is False:
+            return None
+        value = live.get("state", row.get("state", self._tool_snapshot.get(_telemetry_identifier(row))))
+        return value if type(value) is bool else None
+
+    def monitor_tools(self, *, refresh_idle=False):
+        """Start one reader for each active tool and seed missing state once."""
+        if (self.mqtt_connected and time.monotonic() >= self._next_update_check
+                and (self._update_task is None or self._update_task.done())):
+            self._next_update_check = time.monotonic() + 3600
+            self._update_task = asyncio.create_task(self._check_updates())
+        active = set()
+        rows = self.data.get("devices", {}).get("trigger", [])
+        if (self.inventory_verified and self.last_update_success
+                and (refresh_idle or time.monotonic() >= self._next_daily_check)
+                and (self._daily_task is None or self._daily_task.done())
+                and any(supports_current(row) for row in rows)):
+            self._next_daily_check = time.monotonic() + 900
+            self._daily_task = asyncio.create_task(self._read_daily_tools())
+        known = {_telemetry_identifier(row) for row in rows}
+        for key in self._tool_snapshot.keys() - known:
+            self._tool_snapshot.pop(key)
+        if self.mqtt_connected and self.last_update_success:
+            for row in rows:
+                key = _telemetry_identifier(row)
+                live = row.get(MQTT_STATE_KEY, {})
+                if not key or row.get("onlineStatus") is False or live.get("online") is False:
+                    self._tool_snapshot.pop(key, None)
+                    continue
+                running = self.tool_running(row)
+                if not supports_current(row):
+                    continue
+                if refresh_idle and running is not True:
+                    self._idle_checks[key] = self.mqtt_receive_sequence
+                observed = live.get(_FIELD_OBSERVATIONS_KEY, {}).get("state", 0)
+                if (running is True or (running is None and key not in self._tool_snapshot)
+                        or observed <= self._idle_checks.get(key, -1)):
+                    active.add(key)
+        for key in self._meters.keys() - active:
+            self._idle_checks.pop(key, None)
+            self._meters.pop(key).cancel()
+            self.tool_currents.pop(key, None)
+        for key in active - self._meters.keys():
+            self._meters[key] = asyncio.create_task(self._read_tool(key))
+
+    async def _read_tool(self, key):
+        first_sample = True
+        while self._meters.get(key) is asyncio.current_task():
+            try:
+                async with self._meter_slots:
+                    before = self.mqtt_receive_sequence
+                    running, value = await self.api.trigger_sample(key)
+            except GritHubApiError:
+                running, value = None, {}
+            if self._meters.get(key) is not asyncio.current_task():
+                return
+            row = next((r for r in self.data["devices"]["trigger"] if _telemetry_identifier(r) == key), None)
+            if row is None:
+                return
+            live = row.get(MQTT_STATE_KEY, {})
+            observed = live.get(_FIELD_OBSERVATIONS_KEY, {}).get("state", 0)
+            # The first REST response can still reflect the moment before MQTT start.
+            initial_start = first_sample and live.get("state") is True
+            first_sample = False
+            if observed <= before and running is not None and not initial_start:
+                self._tool_snapshot[key] = running
+                live.pop("state", None)
+                row.pop("state", None)
+            else:
+                self._tool_snapshot.setdefault(key, None)
+            self._idle_checks.pop(key, None)
+            self.tool_currents[key] = value if observed <= before else {}
+            self.async_update_listeners()
+            await asyncio.sleep(self._meter_interval)
+
+    async def _read_daily_tools(self):
+        """Use the Hub's local day and recorded intervals, independent of live samples."""
+        try:
+            result = await self.api.request(
+                "GET", "/api/energy/tool-energy", params={"period": "today"}, timeout=20
+            )
+        except GritHubApiError:
+            result = None
+        tools = result.get("tools") if isinstance(result, dict) else None
+        daily = {}
+        if isinstance(tools, list):
+            for row in tools:
+                key = row.get("toolId") if isinstance(row, dict) else None
+                if not isinstance(key, str) or not key:
+                    continue
+                daily[key] = {
+                    field: value for field in ("runtimeHours", "kwh")
+                    if type(value := row.get(field)) in (int, float) and 0 <= value < float("inf")
+                }
+        self.daily_tools = daily
+        self.async_update_listeners()
+
+    async def _check_updates(self):
+        try:
+            result = await self.api.request("GET", "/api/update/status", timeout=20)
+        except GritHubApiError:
+            result = None
+        self.update_status = None
+        if isinstance(result, dict) and type(result.get("systemUpdateAvailable")) is bool:
+            counts = {}
+            for family in (*DEVICE_TYPES, "gateway", "velocity", "outlet"):
+                if family not in result:
+                    continue
+                group = result[family]
+                count = group.get("count") if isinstance(group, dict) else None
+                if type(count) is not int or not 0 <= count <= 10000:
+                    break
+                counts[family] = count
+            else:
+                self.update_status = (result["systemUpdateAvailable"], counts)
+        self.async_update_listeners()
+
     async def _async_update_data(self) -> dict[str, Any]:
         self._refresh_sequence += 1
         refresh_sequence = self._refresh_sequence
@@ -3254,6 +3436,10 @@ class GritHubCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if hub_refreshed:
             self._hub_update_sequence = refresh_sequence
         if triggers_refreshed:
+            # Retry failed initial samples at inventory cadence, never on every frame.
+            for key, state in tuple(self._tool_snapshot.items()):
+                if state is None:
+                    del self._tool_snapshot[key]
             self._gritlock_update_sequence = refresh_sequence
             # Ignore pre-disconnect reads and avoid restoring a stale lock
             # from inventory during an outage. Initial setup polls before MQTT.
@@ -3268,6 +3454,18 @@ class GritHubCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 _telemetry_identifier(row) for row in data["devices"]["trigger"]
                 if isinstance(row, dict) and isinstance(row.get("gritLockState"), bool)
             }
+            self._live_trigger_locks = {
+                key: report for key, report in self._live_trigger_locks.items()
+                if key in participants
+            }
+            for row in data["devices"]["trigger"]:
+                live = row.get(MQTT_STATE_KEY, {})
+                observed = live.get(_FIELD_OBSERVATIONS_KEY, {}).get("state", 0)
+                if row.get("onlineStatus") is False:
+                    row.pop("state", None)
+                    live.pop("state", None)
+                if type(row.get("state")) is bool and observed <= reports_before_poll:
+                    live.pop("state", None)
             self._trigger_lock_reports = {
                 tid: report for tid, report in self._trigger_lock_reports.items()
                 if tid in participants
@@ -3313,6 +3511,22 @@ class GritHubCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             for key in data["errors"]
             if isinstance(key, str) and key in DEVICE_TYPES
         }
+        # A family can reconcile even when an unrelated endpoint is unavailable.
+        self.inventory_verified = bool(
+            hub_refreshed and self._expected_mqtt_hub_id
+            and data["hub"].get("id") == self._expected_mqtt_hub_id
+        )
+        if self.inventory_verified:
+            self.platform_inventory = {
+                **self.platform_inventory,
+                **{
+                    kind: frozenset(str(row["id"]) for row in rows)
+                    for kind, rows in data["devices"].items()
+                    if kind not in collection_errors and all(
+                        isinstance(row, dict) and _telemetry_identifier(row) for row in rows
+                    )
+                },
+            }
         if not collection_errors:
             inventory: set[tuple[str, str]] = set()
             for device_type, collection in data["devices"].items():
@@ -3453,7 +3667,7 @@ class GritHubCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
         # GRITLock completion evidence is device-originated on `/gl-d`.
         # Hub-originated `/gl` commands are not state authority.
-        if device_type == "trigger" and root_message_type == "gl-d":
+        if device_type == "trigger" and normalized_message_type == "gl-d":
             accepted = self._apply_gritlock_observation(
                 normalized_device_id, payload
             )

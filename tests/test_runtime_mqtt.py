@@ -98,6 +98,14 @@ class GritHubApiError(Exception):
 
 
 class FakeCoordinator:
+    platform_inventory = {}
+
+    def monitor_tools(self):
+        pass
+
+    def async_add_listener(self, listener):
+        return lambda: None
+
     """Coordinator stand-in that records loop-thread state mutations."""
 
     def __init__(
@@ -495,6 +503,9 @@ class FakeHass:
 
 
 class FakeEntry:
+    def async_on_unload(self, callback):
+        self.cleanup = callback
+
     def __init__(
         self,
         data: dict[str, Any],

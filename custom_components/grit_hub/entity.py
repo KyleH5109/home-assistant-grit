@@ -7,10 +7,55 @@ from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .api import obj_id, obj_name
-from .const import DOMAIN
+from .const import DOMAIN, supports_current
 from .coordinator import MQTT_STATE_KEY
 
-DIAGNOSTIC_ATTRIBUTE_KEYS = ("status", "state", "mode")
+DIAGNOSTIC_ATTRIBUTE_KEYS = (
+    "status", "state", "mode", "deactivationDelay", "collectorId", "isLatching",
+    "powerProfile", "delayOnSeconds", "delayOffSeconds", "minimumRunMinutes",
+    "minimumSpeed", "maximumSpeed", "minimumOpenGates",
+)
+
+
+def follow_inventory(entry, coordinator, async_add_entities, build, on_report=None):
+    """Build platform entities once per inventory change, without reloading MQTT."""
+    registered = {}
+    previous = None
+
+    def reconcile():
+        nonlocal previous
+        if previous is not None and not coordinator.inventory_verified:
+            return
+        inventory = coordinator.platform_inventory
+        # Failed Trigger reads can retain rows from an unverified Hub poll.
+        trigger_failed = "trigger" in coordinator.data.get("errors", {})
+        signature = (inventory, trigger_failed, tuple(
+            (obj_id(row), row.get("gritLockEnabled"), row.get("triggerType"), supports_current(row))
+            for row in coordinator.data.get("devices", {}).get("trigger", [])
+        ))
+        initial = previous is None
+        additions = []
+        if initial or previous != signature:
+            previous = signature
+            for uid, key in list(registered.items()):
+                if key and key[0] in inventory and key[1] not in inventory[key[0]]:
+                    del registered[uid]
+            for entity in build():
+                if entity.unique_id not in registered:
+                    key = (entity.device_type, str(entity._device_id)) if entity.device_type else None
+                    if trigger_failed and entity.device_type == "trigger":
+                        continue
+                    if key and key[1] not in inventory.get(key[0], ()):
+                        continue
+                    registered[entity.unique_id] = key
+                    additions.append(entity)
+        if on_report:
+            on_report(additions, registered)
+        if initial or additions:
+            async_add_entities(additions)
+
+    reconcile()
+    entry.async_on_unload(coordinator.async_add_listener(reconcile))
 
 
 class GritHubEntity(CoordinatorEntity):

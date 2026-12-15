@@ -53,7 +53,7 @@ if os.environ.get("GRIT_HUB_HA_SMOKE") == "1":
             # Minimal fields required by `sanitize_hub_data`.
             return web.json_response(
                 {
-                    "id": _HUB_ID,
+                    "id": _request.app["identity"]["id"],
                     "displayName": "Test Hub",
                     "hubVersion": "1.1.1197",
                 }
@@ -87,6 +87,20 @@ if os.environ.get("GRIT_HUB_HA_SMOKE") == "1":
         async def _telemetry(request):
             return web.json_response({"success": True})
 
+        async def _updates(request):
+            return web.json_response({"systemUpdateAvailable": True, "gate": {"count": 2}})
+
+        async def _daily(request):
+            assert request.query["period"] == "today"
+            return web.json_response({"tools": [
+                {"toolId": "tool-one", "runtimeHours": 1.25, "kwh": 0.75},
+                {"toolId": "other", "runtimeHours": 9, "kwh": 99},
+            ]})
+
+        async def _current(request):
+            return web.json_response({"id": "tool-one", "sensorCurrent": 3.75, "sensorMaxCurrent": 6.0,
+                                      "powerTimeDuration": 60000, "voltAmpHours": 7.5, "state": True})
+
         async def _detail(request):
             key = request.match_info["key"]
             return web.json_response({
@@ -95,7 +109,12 @@ if os.environ.get("GRIT_HUB_HA_SMOKE") == "1":
             })
 
         app = web.Application()
+        app["identity"] = {"id": _HUB_ID}
+        app["collections"] = collections
         app.router.add_post("/api/device/mesh-telemetry/refresh/{kind}/{key}", _telemetry)
+        app.router.add_get("/api/update/status", _updates)
+        app.router.add_get("/api/energy/tool-energy", _daily)
+        app.router.add_get("/api/trigger/tool-one", _current)
         for kind in ("collector", "gate", "airquality"):
             app.router.add_get("/api/" + kind + "/{key}", _detail)
         app.router.add_get("/health-check", _health_check)
@@ -121,6 +140,26 @@ if os.environ.get("GRIT_HUB_HA_SMOKE") == "1":
         if getattr(self, "_connection_state_callback", None) is not None:
             self._connection_state_callback(False)
 
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("properties", [{"devicetype": "xtndr"}, {}])
+    async def test_non_hubs_never_offer_credentials(hass, properties):
+        result = await hass.config_entries.flow.async_init(
+            DOMAIN, context={"source": "zeroconf"},
+            data=SimpleNamespace(hostname="other.local.", properties=properties),
+        )
+        assert result["reason"] == "not_hub"
+
+    @pytest.mark.asyncio
+    async def test_discovery_prefills_host_without_credentials(hass):
+        result = await hass.config_entries.flow.async_init(
+            DOMAIN, context={"source": "zeroconf"},
+            data=SimpleNamespace(hostname="workshop.local.", properties={"devicetype": "hub", "deviceid": _HUB_ID}),
+        )
+        assert result["step_id"] == "user"
+        fields = result["data_schema"].schema
+        assert next(key for key in fields if key == CONF_BASE_URL).default() == "http://workshop.local"
+        hass.config_entries.flow.async_abort(result["flow_id"])
 
     @pytest.mark.asyncio
     async def test_setup_entry_smoke(hass, hub_server):
@@ -273,6 +312,102 @@ if os.environ.get("GRIT_HUB_HA_SMOKE") == "1":
                 ("gate", "gate-one"),
                 ("gate", "gate-one"),
             ]
+
+            # Exercise real registry additions and removals without an MQTT restart.
+            collections = hub_server.app["collections"]
+            collections["trigger"] = [{"id": "known", "triggerType": "SWITCH", "gritLockEnabled": False}]
+            await coordinator.async_refresh()
+            await hass.async_block_till_done()
+            hub_server.app["identity"]["id"] = "a" * 32
+            collections["trigger"] = [{"id": "foreign", "gritLockEnabled": True},
+                                      {"id": "known", "gritLockEnabled": True}]
+            await coordinator.async_refresh()
+            await hass.async_block_till_done()
+            assert not registry.async_get_entity_id(
+                "lock", DOMAIN, f"grit_hub_{entry.entry_id}_trigger_foreign_lock"
+            )
+            assert not registry.async_get_entity_id(
+                "lock", DOMAIN, f"grit_hub_{entry.entry_id}_trigger_known_lock"
+            )
+            hub_server.app["identity"]["id"] = _HUB_ID
+            # A failed collection can retain the previous, unverified rows.
+            collections["trigger"] = [{"missing": "identifier"}]
+            await coordinator.async_refresh()
+            await hass.async_block_till_done()
+            assert not registry.async_get_entity_id(
+                "lock", DOMAIN, f"grit_hub_{entry.entry_id}_trigger_known_lock"
+            )
+            collections["trigger"] = [
+                {"id": "tool-one", "activationCurrent": 1.5, "onlineStatus": True,
+                 "gritLockEnabled": True, "triggerType": "CT"},
+                {"id": "wireless", "triggerType": "SWITCH", "batteryLevel": 77, "state": False},
+            ]
+            await coordinator.async_refresh()
+            await hass.async_block_till_done()
+
+            def entity_id(platform, suffix):
+                return registry.async_get_entity_id(platform, DOMAIN, f"grit_hub_{entry.entry_id}_{suffix}")
+
+            assert hass.states.get(entity_id("binary_sensor", "software_update")).state == "on"
+            assert hass.states.get(entity_id("sensor", "firmware_count")).state == "2"
+            assert hass.states.get(entity_id("sensor", "trigger_wireless_batteryLevel")).state == "77"
+            assert entity_id("lock", "trigger_tool-one_lock")
+            assert entity_id("binary_sensor", "trigger_tool-one_gritlock")
+            current = entity_id("sensor", "trigger_tool-one_sensorCurrent")
+            assert current
+            # The first detail read discovers the running tool without a start event.
+            coordinator.handle_mqtt_message(_HUB_ID, "airquality", "air-one", "q",
+                                            {"nc": [99, 75, 45, 20, 10, 1, 2, 3]})
+            async with asyncio.timeout(2):
+                while hass.states.get(current).state != "3.75":
+                    await asyncio.sleep(0.01)
+            await hass.async_block_till_done()
+            assert hass.states.get(current).attributes["sensorMaxCurrent"] == 6.0
+            assert hass.states.get(current).attributes["powerTimeDuration"] == 60000
+            assert hass.states.get(current).attributes["voltAmpHours"] == 7.5
+            await coordinator._daily_task
+            runtime = entity_id("sensor", "trigger_tool-one_runtimeHours")
+            energy = entity_id("sensor", "trigger_tool-one_kwh")
+            assert hass.states.get(runtime).state == "1.25"
+            assert hass.states.get(energy).state == "0.75"
+            assert "state_class" not in hass.states.get(energy).attributes
+            assert registry.async_get(entity_id("sensor", "airquality_air-one_num03")).disabled
+            assert registry.async_get(entity_id("sensor", "airquality_air-one_dylos25")).disabled
+            coordinator.handle_mqtt_message(_HUB_ID, "trigger", "tool-one", "st", {"s": 0})
+            assert hass.states.get(current).state == "0"
+            assert "voltAmpHours" not in hass.states.get(current).attributes
+            assert hass.states.get(energy).state == "0.75"
+            # A missed start has no inventory field. Explicit refresh reads it once.
+            refresh_id = registry.async_get_entity_id("button", DOMAIN, "grit_hub_refresh_all")
+            await hass.services.async_call("button", "press", {"entity_id": refresh_id}, blocking=True)
+            async with asyncio.timeout(2):
+                while hass.states.get(current).state != "3.75":
+                    await asyncio.sleep(0.01)
+            coordinator.handle_mqtt_message(_HUB_ID, "trigger", "tool-one", "st", {"s": 0})
+            collections["trigger"] = [{"missing": "identifier"}]
+            await coordinator.async_refresh()
+            await hass.async_block_till_done()
+            assert registry.async_get(current) is not None
+            collections["trigger"] = []
+            await coordinator.async_refresh()
+            await hass.async_block_till_done()
+            assert registry.async_get(current) is None
+            assert hass.states.get(current) is None
+            assert entry.runtime_data.mqtt is mqtt
+            collections["trigger"] = [{"id": "tool-one", "state": False, "triggerType": "CT",
+                                       "activationMethod": 1}]
+            await coordinator.async_refresh()
+            await hass.async_block_till_done()
+            assert not entity_id("sensor", "trigger_tool-one_sensorCurrent")
+            collections["trigger"][0]["activationMethod"] = 0
+            await coordinator.async_refresh()
+            await hass.async_block_till_done()
+            assert hass.states.get(entity_id("sensor", "trigger_tool-one_sensorCurrent")).state == "0"
+
+            collections["trigger"][0]["activationMethod"] = 1
+            await coordinator.async_refresh()
+            await hass.async_block_till_done()
+            assert hass.states.get(entity_id("sensor", "trigger_tool-one_sensorCurrent")).state == "unavailable"
 
             # A routine reload with no MQTT data must retain working diagnostics.
             await hass.config_entries.async_reload(entry.entry_id)

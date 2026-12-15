@@ -7,51 +7,80 @@ from homeassistant.const import EntityCategory
 from .api import obj_id
 from .const import DEVICE_TYPES, DOMAIN
 from .coordinator import RFID_ONLINE_KEY
-from .entity import GritHubEntity
+from .entity import GritHubEntity, follow_inventory
 
 
 async def async_setup_entry(hass, entry, async_add_entities):
     coordinator = hass.data[DOMAIN][entry.entry_id]["coordinator"]
-    entities = [
-        GritHubOnlineBinarySensor(coordinator),
-        GritHubInternetConnectivityBinarySensor(coordinator),
-        GritHubPhysicalButtonsDisabledBinarySensor(coordinator),
-        GritHubMqttConnectionBinarySensor(coordinator, entry.entry_id),
-    ]
-    for dev_type in DEVICE_TYPES:
-        for dev in coordinator.data.get("devices", {}).get(dev_type, []):
-            if obj_id(dev) is not None:
-                entities.append(
-                    GritHubDeviceMqttOnlineBinarySensor(
-                        coordinator,
-                        entry.entry_id,
-                        dev_type,
-                        dev,
-                    )
-                )
-                if dev_type == "presence":
+    def build():
+        entities = [
+            GritHubOnlineBinarySensor(coordinator),
+            GritHubInternetConnectivityBinarySensor(coordinator),
+            GritHubPhysicalButtonsDisabledBinarySensor(coordinator),
+            GritHubMqttConnectionBinarySensor(coordinator, entry.entry_id),
+        ]
+        for dev_type in DEVICE_TYPES:
+            for dev in coordinator.data.get("devices", {}).get(dev_type, []):
+                if obj_id(dev) is not None:
                     entities.append(
-                        GritHubPresenceOccupiedBinarySensor(
-                            coordinator, entry.entry_id, dev
+                        GritHubDeviceMqttOnlineBinarySensor(
+                            coordinator,
+                            entry.entry_id,
+                            dev_type,
+                            dev,
                         )
                     )
+                    if dev_type == "presence":
+                        entities.append(
+                            GritHubPresenceOccupiedBinarySensor(
+                                coordinator, entry.entry_id, dev
+                            )
+                        )
 
-    # Enabled flags can change after setup. Register once per Trigger.
-    registered = set()
+                    if dev_type == "trigger":
+                        entities.append(GritHubActivitySensor(coordinator, entry.entry_id, dev_type, dev))
+                        if dev.get("gritLockEnabled") is True:
+                            entities.append(GritHubTriggerLockSensor(coordinator, entry.entry_id, dev))
+                    if dev_type == "airquality" and "automaticMode" in dev:
+                        entities.append(GritHubActivitySensor(coordinator, entry.entry_id, dev_type, dev))
+        entities.append(GritHubUpdateAvailable(coordinator, entry.entry_id))
+        return entities
 
-    def add_trigger_locks(initial=()):
-        additions = list(initial)
-        for device in coordinator.data.get("devices", {}).get("trigger", []):
-            ident = obj_id(device)
-            if ident is None or ident in registered or device.get("gritLockEnabled") is not True:
-                continue
-            registered.add(ident)
-            additions.append(GritHubTriggerLockSensor(coordinator, entry.entry_id, device))
-        if additions:
-            async_add_entities(additions)
+    follow_inventory(entry, coordinator, async_add_entities, build)
 
-    add_trigger_locks(entities)
-    entry.async_on_unload(coordinator.async_add_listener(add_trigger_locks))
+
+class GritHubUpdateAvailable(GritHubEntity, BinarySensorEntity):
+    _attr_name = "Hub software update available"
+
+    def __init__(self, coordinator, entry_id):
+        super().__init__(coordinator)
+        self._attr_unique_id = f"grit_hub_{entry_id}_software_update"
+
+    @property
+    def is_on(self):
+        status = self.coordinator.update_status
+        return status[0] if status else None
+
+
+class GritHubActivitySensor(GritHubEntity, BinarySensorEntity):
+    def __init__(self, coordinator, entry_id, kind, device):
+        super().__init__(coordinator, kind, device)
+        self._attr_name = "Running" if kind == "trigger" else "Automatic mode"
+        self._attr_unique_id = f"grit_hub_{entry_id}_{kind}_{self._device_id}_activity"
+
+    @property
+    def is_on(self):
+        if self.device_type == "airquality":
+            return self.current_device.get("automaticMode")
+        return self.coordinator.tool_running(self.current_device)
+
+    @property
+    def available(self):
+        return self.live_available and self.current_device_observation is not None
+
+    @property
+    def extra_state_attributes(self):
+        return self.diagnostic_attributes
 
 
 class GritHubTriggerLockSensor(GritHubEntity, BinarySensorEntity):

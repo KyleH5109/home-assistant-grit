@@ -104,6 +104,38 @@ class StartupHydrationTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(combined.count("reconciliation was incomplete"), 3)
             self.assertEqual(combined.count("GRITLock startup state hydration"), 2)
 
+    async def test_unverified_inventory_cannot_retire_devices_on_later_error(self):
+        instance, api = self.coordinator({})
+        api.hub["id"] = "hub-expected"
+        api.collections["gate"] = [{"id": "g"}]
+        instance.data = await instance._async_update_data()
+        self.assertEqual(instance.platform_inventory["gate"], {"g"})
+        api.hub_error = True
+        api.collections["gate"] = []
+        instance.data = await instance._async_update_data()
+        api.hub_error = False
+        api.collection_errors.add("gate")
+        instance.data = await instance._async_update_data()
+        self.assertEqual(instance.platform_inventory["gate"], {"g"})
+
+    async def test_offline_tool_and_retry_failed_seed(self):
+        instance, api = self.coordinator({})
+        api.collections["trigger"] = [{"id": "t", "onlineStatus": False}]
+        instance._tool_snapshot = {"t": None}
+        instance.data = await instance._async_update_data()
+        self.assertNotIn("t", instance._tool_snapshot)
+        self.assertIsNone(instance.tool_running({"id": "t", "state": True, "onlineStatus": False}))
+
+    async def test_telemetry_pass_includes_air_filter(self):
+        instance, api = self.coordinator({
+            "airquality": [{"id": "filter", "controlType": "ir"}, {"id": "monitor"}],
+        })
+        instance.set_mqtt_connected(True)
+        self.assertTrue(instance.start_state_reconciliation())
+        await self.wait_until_idle(instance)
+        self.assertEqual(api.telemetry_calls, [("airquality", "filter")])
+        await instance.async_stop_state_reconciliation()
+
     async def test_missing_gate_and_filter_reports_use_display_only_snapshots(self):
         gates = [{"id": str(i), "gateClosed": 50, "gateOpen": 90} for i in range(4)]
         air = {"id": "filter", "controlType": "ir"}

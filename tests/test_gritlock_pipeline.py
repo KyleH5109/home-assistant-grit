@@ -299,6 +299,102 @@ class GritlockPipelineTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("participants", entity.extra_state_attributes)
         self.assertNotIn("trigger-one", repr(entity.extra_state_attributes))
 
+    async def test_individual_lock_requires_matching_live_trigger(self):
+        devices = coordinator_tests._device_map()
+        devices["trigger"] = [
+            {"id": key, "gritLockEnabled": True, "onlineStatus": True}
+            for key in ("one", "two")
+        ]
+        instance = self.coordinator(devices)
+        instance.set_mqtt_connected(True)
+        instance.api.set_trigger_lock = mock.AsyncMock()
+        entity = LOCK_MODULE.GritHubTriggerLock(instance, "test", devices["trigger"][0])
+        self.emit(instance, (("one", 1, 1),))
+        task = asyncio.create_task(entity.async_lock())
+        await asyncio.sleep(0)
+        self.emit(instance, (("two", 1, 1),))
+        await asyncio.sleep(0)
+        self.assertFalse(task.done())
+        self.emit(instance, (("one", 1, 1),))
+        await asyncio.wait_for(task, 1)
+        instance.api.set_trigger_lock.assert_awaited_once_with("one", True)
+        instance.set_mqtt_connected(False)
+
+    async def test_explicit_idle_read_survives_unrelated_updates_until_stop(self):
+        devices = coordinator_tests._device_map()
+        devices["trigger"] = [{"id": "one", "state": False}]
+        instance = self.coordinator(devices)
+        instance.set_mqtt_connected(True)
+        instance.api.request = mock.AsyncMock(return_value={})
+        instance.api.trigger_sample = mock.AsyncMock(return_value=(True, {"sensorCurrent": 4}))
+        instance.monitor_tools(refresh_idle=True)
+        instance.monitor_tools()
+        self.assertIn("one", instance._meters)
+        await asyncio.sleep(0)
+        self.assertTrue(instance.tool_running(instance.data["devices"]["trigger"][0]))
+        self.assertFalse(instance._idle_checks)
+        await instance.async_stop_state_reconciliation()
+
+    async def test_daily_report_errors_and_missing_tools_do_not_report_zero(self):
+        instance = self.coordinator(coordinator_tests._device_map())
+        instance.api.request = mock.AsyncMock(return_value={"tools": [
+            {"toolId": "one", "runtimeHours": 0, "kwh": 1.25},
+            {"toolId": "two", "runtimeHours": True, "kwh": -1}, None,
+        ]})
+        await instance._read_daily_tools()
+        self.assertEqual(instance.daily_tools["one"], {"runtimeHours": 0, "kwh": 1.25})
+        self.assertEqual(instance.daily_tools["two"], {})
+        instance.api.request.side_effect = coordinator_module.GritHubApiError("denied")
+        await instance._read_daily_tools()
+        self.assertEqual(instance.daily_tools, {})
+        instance.api.request.side_effect = None
+        instance.api.request.return_value = {"tools": [{"toolId": "two", "kwh": 2}]}
+        await instance._read_daily_tools()
+        self.assertEqual(instance.daily_tools, {"two": {"kwh": 2}})
+
+    async def test_running_tools_cancel_late_samples_and_ignore_commands(self):
+        devices = coordinator_tests._device_map()
+        devices["trigger"] = [
+            {"id": "one", "state": False}, {"id": "two", "triggerType": "SWITCH"},
+            {"id": "usb", "state": True, "triggerType": "USB"},
+            {"id": "wireless", "triggerType": "SWITCH"},
+            {"id": "contact", "activationMethod": 1, "state": True},
+        ]
+        instance = self.coordinator(devices)
+        instance.set_mqtt_connected(True)
+        instance.api.request = mock.AsyncMock(return_value={
+            "systemUpdateAvailable": True, "gateway": {"count": 1}, "gate": {"count": 2}
+        })
+        started = asyncio.Event()
+
+        async def sample(key):
+            started.set()
+            try:
+                await asyncio.sleep(30)
+            except asyncio.CancelledError:
+                return True, {"sensorCurrent": 9.5}
+
+        instance.api.trigger_sample = mock.AsyncMock(side_effect=sample)
+        def report(key, topic, state):
+            instance.handle_mqtt_message("hub-expected", "trigger", key, topic, {"s": state})
+            instance.monitor_tools()
+        report("two", "st", 1)
+        report("one", "s", 1)
+        self.assertFalse(instance._meters)
+        report("one", "st", 1)
+        report("one", "st", 1)
+        await asyncio.wait_for(started.wait(), 1)
+        report("one", "st", 0)
+        await asyncio.sleep(0)
+        self.assertFalse(instance.tool_currents)
+        self.assertFalse(instance._meters)
+        instance.api.trigger_sample.assert_awaited_once_with("one")
+        self.assertEqual(instance.update_status, (True, {"gate": 2, "gateway": 1}))
+        instance.api.request.return_value = {"systemUpdateAvailable": False, "gate": {"count": -1}}
+        await instance._check_updates()
+        self.assertIsNone(instance.update_status)
+        await instance.async_stop_state_reconciliation()
+
     async def test_gl_frames_do_not_confirm_gritlock_state(self):
         devices = coordinator_tests._device_map()
         devices["trigger"] = [

@@ -3,6 +3,13 @@
 All notable project changes are recorded here. This project uses semantic
 versioning for public releases.
 
+## 0.4.0 — 2026-12-14
+
+- Discover local GRIT Hubs automatically with manual setup still available. Add or retire devices as verified Hub inventories change.
+- Show tool activity, current, activation thresholds, interval data and wireless Trigger batteries. Add daily runtime and estimated energy for metered tools using the Hub report. Reports permission is needed for daily values. Energy estimates are excluded from the Energy Dashboard.
+- Add individual Trigger lock controls, Hub and device update indicators, air handler monitoring and optional particle readings.
+- Include the startup recovery fixes from v0.3.9 and v0.3.10.
+
 ## 0.3.10 — 2026-12-14
 
 - Clear last-known gate readings when calibration changes and discard stale snapshots when devices go offline or disappear.

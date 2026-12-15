@@ -7,20 +7,23 @@ from homeassistant.exceptions import HomeAssistantError
 
 from .api import GritHubApiError, obj_id
 from .const import DEVICE_TYPES, DOMAIN
-from .entity import GritHubEntity
+from .entity import GritHubEntity, follow_inventory
 
 
 async def async_setup_entry(hass, entry, async_add_entities):
     coordinator = hass.data[DOMAIN][entry.entry_id]["coordinator"]
-    entities = [
-        GritHubRefreshAllButton(coordinator),
-    ]
-    for dev_type in DEVICE_TYPES:
-        for dev in coordinator.data.get("devices", {}).get(dev_type, []):
-            if obj_id(dev) is not None:
-                entities.append(GritHubRefreshDeviceButton(coordinator, dev_type, dev))
-                entities.append(GritHubLocateDeviceButton(coordinator, dev_type, dev))
-    async_add_entities(entities)
+    def build():
+        entities = [
+            GritHubRefreshAllButton(coordinator),
+        ]
+        for dev_type in DEVICE_TYPES:
+            for dev in coordinator.data.get("devices", {}).get(dev_type, []):
+                if obj_id(dev) is not None:
+                    entities.append(GritHubRefreshDeviceButton(coordinator, dev_type, dev))
+                    entities.append(GritHubLocateDeviceButton(coordinator, dev_type, dev))
+        return entities
+
+    follow_inventory(entry, coordinator, async_add_entities, build)
 
 
 class GritHubRefreshAllButton(GritHubEntity, ButtonEntity):
@@ -32,6 +35,7 @@ class GritHubRefreshAllButton(GritHubEntity, ButtonEntity):
     async def async_press(self) -> None:
         await self.coordinator.async_request_refresh()
         self.coordinator.start_state_reconciliation()
+        self.coordinator.monitor_tools(refresh_idle=True)
 
 
 class GritHubRefreshDeviceButton(GritHubEntity, ButtonEntity):

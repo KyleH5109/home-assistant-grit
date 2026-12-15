@@ -169,8 +169,7 @@ A collector may omit its target when `stateChanging` is false.
 
 ## Missing or duplicate entities
 
-New devices may require an integration reload because dynamic entity discovery
-is not implemented. Reconfigure updates the existing entry and should preserve
+New devices appear after the next successful inventory refresh. Use **Refresh All** to request a new inventory. Reconfigure updates the existing entry and should preserve
 identities. If upgrading an early development build, an obsolete RFID switch may
 remain in the entity registry; remove only that orphan through Home Assistant's
 UI after confirming the RFID lock exists. Never edit `.storage` manually.
