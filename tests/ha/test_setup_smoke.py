@@ -88,7 +88,7 @@ if os.environ.get("GRIT_HUB_HA_SMOKE") == "1":
             return web.json_response({"success": True})
 
         async def _updates(request):
-            return web.json_response({"systemUpdateAvailable": True, "gate": {"count": 2}})
+            return web.json_response({"systemUpdateAvailable": True, "collector": None, "gate": {"count": 2}})
 
         async def _daily(request):
             assert request.query["period"] == "today"

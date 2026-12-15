@@ -352,6 +352,21 @@ class GritlockPipelineTests(unittest.IsolatedAsyncioTestCase):
         await instance._read_daily_tools()
         self.assertEqual(instance.daily_tools, {"two": {"kwh": 2}})
 
+    async def test_update_status_accepts_empty_hub_families(self):
+        instance = self.coordinator(coordinator_tests._device_map())
+        instance.api.request = mock.AsyncMock(return_value={
+            "systemUpdateAvailable": True, "gate": None, "collector": None,
+            "gateway": {"count": 1}, "trigger": {"count": 1}, "xtndr": {"count": 1},
+        })
+        await instance._check_updates()
+        self.assertEqual(instance.update_status, (True, {"gateway": 1, "trigger": 1, "xtndr": 1}))
+        instance.api.request.return_value = {"systemUpdateAvailable": False, "gate": None}
+        await instance._check_updates()
+        self.assertEqual(instance.update_status, (False, {}))
+        instance.api.request.return_value = {"systemUpdateAvailable": False, "gate": {}}
+        await instance._check_updates()
+        self.assertIsNone(instance.update_status)
+
     async def test_running_tools_cancel_late_samples_and_ignore_commands(self):
         devices = coordinator_tests._device_map()
         devices["trigger"] = [

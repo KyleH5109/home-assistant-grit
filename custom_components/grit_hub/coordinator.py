@@ -3334,7 +3334,8 @@ class GritHubCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if isinstance(result, dict) and type(result.get("systemUpdateAvailable")) is bool:
             counts = {}
             for family in (*DEVICE_TYPES, "gateway", "velocity", "outlet"):
-                if family not in result:
+                # The Hub serializes families with no firmware offers as null.
+                if result.get(family) is None:
                     continue
                 group = result[family]
                 count = group.get("count") if isinstance(group, dict) else None

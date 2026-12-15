@@ -3,6 +3,10 @@
 All notable project changes are recorded here. This project uses semantic
 versioning for public releases.
 
+## 0.4.1 — 2026-12-14
+
+- Restore the Hub software update indicator and device firmware count when the Hub reports no firmware offers for one or more device types. Valid offers from other device types remain visible.
+
 ## 0.4.0 — 2026-12-14
 
 - Discover local GRIT Hubs automatically with manual setup still available. Add or retire devices as verified Hub inventories change.
