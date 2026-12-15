@@ -109,8 +109,10 @@ class GritUpdate(GritHubEntity, UpdateEntity):
 
     @property
     def entity_picture(self):
-        """Let the Updates badge render the family icon instead of the integration logo."""
-        return None
+        """Use the full image slot on the Updates page, retaining the icon elsewhere."""
+        icon = UPDATE_ICONS[self.kind]
+        name = icon.removeprefix("grit:") if icon.startswith("grit:") else self.kind
+        return f"/grit-presence/update-icons/{name}.svg"
 
     @property
     def available(self):

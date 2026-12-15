@@ -214,7 +214,7 @@ if os.environ.get("GRIT_HUB_HA_SMOKE") == "1":
         return entry
 
     @pytest.mark.asyncio
-    async def test_native_updates(hass, hub_server):
+    async def test_native_updates(hass, hub_server, hass_client):
         from homeassistant.exceptions import HomeAssistantError
 
         entry = _entry(hass, hub_server)
@@ -238,9 +238,19 @@ if os.environ.get("GRIT_HUB_HA_SMOKE") == "1":
 
             hub = hass.states.get(uid("hub"))
             assert hub.state == "on"
+            from custom_components.grit_hub.update import UPDATE_ICONS, GritUpdate
+            from custom_components.grit_hub.updates import FAMILIES
+            assert set(UPDATE_ICONS) == {"hub", *FAMILIES}
+            client = await hass_client()
+            for kind in UPDATE_ICONS:
+                response = await client.get(GritUpdate(entry, kind).entity_picture)
+                assert response.status == 200
+                assert response.content_type == "image/svg+xml"
+                assert "<svg " in await response.text()
             assert hub.attributes["icon"] == "grit:grit-hub"
             assert hass.states.get(uid("gate")).attributes["icon"] == "grit:gate"
-            assert "entity_picture" not in hass.states.get(uid("gate")).attributes
+            assert hass.states.get(uid("gate")).attributes["entity_picture"] == "/grit-presence/update-icons/gate.svg"
+            assert hub.attributes["entity_picture"] == "/grit-presence/update-icons/grit-hub.svg"
             assert hub.attributes["installed_version"] == "1.1.1197"
             assert hub.attributes["latest_version"] == "1.1.1200"
             assert hass.states.get(uid("gate")).attributes["latest_version"] == "1.2.1"
