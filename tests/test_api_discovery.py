@@ -63,6 +63,18 @@ API = _load_api()
 
 
 class ApiHubTests(unittest.TestCase):
+    def test_bad_json_is_a_recoverable_read_error(self):
+        client = self.client()
+        response = mock.AsyncMock()
+        response.status = 200
+        response.headers = {"Content-Type": "application/json"}
+        response.text.return_value = "{"
+        response.json.side_effect = ValueError("broken response")
+        client.session = mock.MagicMock()
+        client.session.request.return_value.__aenter__.return_value = response
+        with self.assertRaisesRegex(API.GritHubApiError, "invalid data"):
+            asyncio.run(client.get_display_snapshot("gate", "one"))
+
     def test_snapshot_requires_matching_online_device_and_observed_fields(self):
         client = self.client()
         row = {"id": "one", "onlineStatus": True, "state": False, "gatePosition": 68}

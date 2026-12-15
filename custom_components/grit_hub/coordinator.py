@@ -2497,6 +2497,17 @@ class GritHubCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 if restart:
                     self.start_state_reconciliation()
 
+    @staticmethod
+    def _snapshot_context(devices, kind, key):
+        """A past position is meaningful only under the same calibration."""
+        rows = [r for r in devices.get(kind, []) if _telemetry_identifier(r) == key]
+        if len(rows) != 1:
+            return None
+        row = rows[0]
+        if row.get("onlineStatus") is False or row.get(MQTT_STATE_KEY, {}).get("online") is False:
+            return None
+        return (row.get("gateClosed"), row.get("gateOpen"), row.get("controlType"))
+
     async def _async_request_device_telemetry(self) -> str | None:
         """Return a redacted summary of missing startup data, if any."""
         data = self.data if isinstance(self.data, dict) else {}
@@ -2570,12 +2581,16 @@ class GritHubCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         semaphore = asyncio.Semaphore(_RECONCILIATION_CONCURRENCY)
 
         async def read_display(kind, key):
+            context = self._snapshot_context(devices, kind, key)
+            if context is None:
+                return
             try:
                 async with semaphore:
                     snapshot = await self.api.get_display_snapshot(kind, key)
             except GritHubApiError:
                 return
-            if self._startup_hydration is session and self._mqtt_connected:
+            if (self._startup_hydration is session and self._mqtt_connected
+                    and context == self._snapshot_context(self.data["devices"], kind, key)):
                 self.display_snapshots[kind, key] = snapshot
                 self.async_update_listeners()
 
@@ -3313,7 +3328,9 @@ class GritHubCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     for identifier in _device_identifiers(device):
                         inventory.add((device_type, identifier))
             self._last_complete_inventory = frozenset(inventory)
-            for key in self.display_snapshots.keys() - inventory:
+        for key in tuple(self.display_snapshots):
+            current = self._snapshot_context(data["devices"], *key)
+            if current is None or current != self._snapshot_context(latest_devices, *key):
                 del self.display_snapshots[key]
 
         return data
@@ -3653,6 +3670,8 @@ class GritHubCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         next_devices = dict(devices)
         next_collection = list(collection)
         next_device = dict(device)
+        if updates.get("online") is False:
+            self.display_snapshots.pop((device_type, normalized_device_id), None)
         next_device[MQTT_STATE_KEY] = next_state
         next_collection[index] = next_device
         next_devices[device_type] = next_collection
