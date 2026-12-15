@@ -19,5 +19,7 @@ MQTT subscription, coordinator and entity IDs. No additional broker is needed.
 | Alternative gate inference and group confirmation | Retain existing | Keep calibrated covers and device-originated confirmation under ADR 0001. |
 | Additional firmware telemetry, session IDs and snapshots | Defer | Separate Hub and device work. |
 
-Run the network-free suite including reconnect, lock reporting, inventory and
-ordering regressions. Physical equipment operation is outside this change.
+Rows 1 through 6 are implemented locally on top of the v0.3.9 startup fix.
+The network-free suite passed 524 tests. Home Assistant 2026.11.1 and
+2026.12.2 each passed five smoke tests with simulated equipment. Physical
+equipment and customer installations were not tested.

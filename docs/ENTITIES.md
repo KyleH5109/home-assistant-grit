@@ -259,11 +259,28 @@ Entity attributes are limited to the integration's small scalar allowlist; raw
 REST objects, raw MQTT payloads, complete topics, and error responses are not
 exposed.
 
+## Tool, air and update monitoring
+
+A Trigger's Running sensor uses device reports and a one-time detail read if
+the initial running state is missing. Active wired tools expose current and
+available minimum, maximum, average and apparent power attributes. Activation
+current is the configured threshold. Wireless SWITCH devices report battery
+percentage. The individual lock control keeps the existing lock indicator.
+Only a fresh matching completion from that Trigger on the same connection
+can confirm its lock command.
+
+Air quality units can report automatic mode and air handler current. Particle
+counts at 0.3, 0.5, 1, 2.5, 5 and 10 micrometers and two Dylos readings are
+disabled by default. Hub software availability and device firmware counts
+are read-only. Failed status requests leave readings unknown.
+
 ## Device removal
 
 Stale devices that are absent from the last successful complete Hub inventory
 may be removed manually in Home Assistant. Devices still present in that
-inventory cannot be removed. There is no automatic prune option.
+inventory cannot be removed manually. The integration also removes devices
+absent from a valid list for their family. A failed collection or an offline
+report alone does not remove a device.
 
 ## Services
 

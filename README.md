@@ -8,7 +8,7 @@ Bring GRIT Hub gates, RFiD readers, GRITLock, and connected equipment into Home 
 
 **[Install with HACS](#install-with-hacs) · [Supported entities](#what-you-get) · [Compatibility](docs/COMPATIBILITY.md) · [Troubleshooting](docs/TROUBLESHOOTING.md)**
 
-This source targets `v0.3.9`. See the [latest published release](https://github.com/gritautomationinc/home-assistant-grit/releases/latest) for release notes. This project remains a HACS Custom Repository. It is not listed in the default HACS catalogue.
+This source targets `v0.3.9` as its baseline. This branch also includes unreleased monitoring and discovery features described below. See the [latest published release](https://github.com/gritautomationinc/home-assistant-grit/releases/latest) for release notes. This project remains a HACS Custom Repository. It is not listed in the default HACS catalogue.
 
 ## Install with HACS
 
@@ -17,8 +17,8 @@ Before you start, have Home Assistant `2026.3.0` or newer, your GRIT API URL and
 1. In HACS, open **Custom repositories**.
 2. Add `https://github.com/gritautomationinc/home-assistant-grit` as an **Integration**.
 3. Install **GRIT Hub** and restart Home Assistant.
-4. Go to **Settings > Devices & services > Add integration** and select **GRIT Hub**.
-5. Enter your GRIT API URL and raw bearer token. For MQTT, copy the read-only login from **Admin > Remote Access > MQTT Connections** on the Hub. Use the Hub-specific login when available.
+4. Open **Settings > Devices & services**. Select the discovered GRIT Hub if shown, or select **Add integration** and search for **GRIT Hub**.
+5. Check the suggested address or enter your GRIT API URL, then enter the raw bearer token. For MQTT, copy the read-only login from **Admin > Remote Access > MQTT Connections** on the Hub. Use the Hub-specific login when available.
 
 See the [installation guide](docs/INSTALLATION.md) for manual installation, configuration, verification, and removal.
 
@@ -28,18 +28,25 @@ See the [installation guide](docs/INSTALLATION.md) for manual installation, conf
 | --- | --- |
 | Gates | Covers with position and open/closed state |
 | RFiD readers | Individual lock entities |
-| GRITLock | System-wide lock, automatic lock time and read-only lock state per enabled Trigger |
-| Triggers | Status and MQTT online, signal, firmware, and last-received diagnostics where reported |
-| Air quality | Graphable PM1, PM2.5, PM4, PM10, temperature, humidity, CO₂, VOC index, and NOx index readings where reported; timed manual air-filter switch on controllable units |
+| GRITLock | System-wide lock, automatic lock time, individual locks and read-only indicators for enabled Triggers |
+| Triggers | Running state, current and activation threshold for wired tools, wireless Trigger battery percentage, status and MQTT diagnostics |
+| Air quality | Graphable PM1, PM2.5, PM4, PM10, temperature, humidity, CO₂, VOC index, and NOx index readings where reported; timed air-filter switch, automatic mode and current where reported, optional particle counts and Dylos readings |
 | Pressure | Graphable pressure and temperature readings |
 | Temp/Humidity Sensors | Graphable temperature and humidity readings |
 | Presence | Occupied/unoccupied binary sensor, status and MQTT diagnostics; optional radar dashboard card with coverage map, zones, settings, and Presence fleet firmware updates |
 | Dustbin | Status and per-device MQTT diagnostics where reported |
 | Magswipe, scanner, and extender devices | Status and basic MQTT diagnostics where reported |
-| Collectors, solenoids, latches, powerbanks | Switches |
-| GRIT Hub | LED brightness, refresh and locate controls, connectivity and device diagnostics |
+| Collectors, solenoids, latches, powerbanks | Switches and available collector timing and speed settings |
+| GRIT Hub | LED brightness, refresh and locate controls, connectivity, device diagnostics, software update status and device firmware update count |
 
 The [entity reference](docs/ENTITIES.md) lists the full set and explains where each state comes from. Some controls can operate physical equipment; check the target and site conditions before using them.
+
+### Monitoring and notifications (unreleased)
+
+- Use **Running** to start an automation when a tool turns on. The integration checks missing tool state once and samples current while a wired Trigger is running. Short runs can end between readings. These readings do not measure energy consumption.
+- Use **Battery** to create a low-battery alert for a wireless Trigger.
+- For an update notification, create an automation when **Hub software update available** turns on or **Devices with firmware updates** rises above zero. The count includes a breakdown by device type. Checks run about hourly. These sensors do not install updates.
+- Enable individual particle counts and Dylos readings in the device's entity list if you want to record them. They start disabled to limit database writes.
 
 ### Recover missing startup readings
 
@@ -97,7 +104,7 @@ After the exact runtime subscription is ready, the integration makes bounded aut
 
 ## Known limitations
 
-This is an experimental custom integration. Direct MQTT is required; REST-only operation is unsupported. MQTT uses QoS 0 and has no per-device staleness timer. New devices need an integration reload, stale devices require manual removal, and multi-hub use has not been broadly validated. A Hub-level GRITLock change may fail to propagate to an individual trigger. See [Compatibility](docs/COMPATIBILITY.md) and [Architecture](docs/ARCHITECTURE.md) for the detailed boundaries.
+This is an experimental custom integration. Direct MQTT is required; REST-only operation is unsupported. MQTT uses QoS 0 and has no per-device staleness timer. The integration adds and removes devices on inventory refresh. Offline devices remain registered. Multi-hub use has not been broadly validated. A Hub-level GRITLock change may fail to propagate to an individual trigger. See [Compatibility](docs/COMPATIBILITY.md) and [Architecture](docs/ARCHITECTURE.md) for the detailed boundaries.
 
 Air-quality, pressure, and Temp/Humidity Sensor graphs start accumulating when Home Assistant records the new measurement entities; prior Hub history is not imported. The air-filter switch uses the Hub's configured run time (30 minutes when absent) and waits for a fresh device state report. Presence occupancy also begins recording only after live MQTT coverage is received.
 
