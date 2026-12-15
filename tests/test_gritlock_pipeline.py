@@ -335,6 +335,34 @@ class GritlockPipelineTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(instance._idle_checks)
         await instance.async_stop_state_reconciliation()
 
+    def test_metered_trigger_types(self):
+        for kind in ("Laser 120v", "Laser 220v", "Solenoid", "CT"):
+            self.assertTrue(coordinator_module.supports_current({"triggerType": kind}))
+        for kind in ("USB", "SWITCH", "E-STOP"):
+            self.assertFalse(coordinator_module.supports_current({"triggerType": kind}))
+        self.assertFalse(coordinator_module.supports_current({"activationMethod": 1}))
+        self.assertTrue(coordinator_module.supports_current({"activationMethod": 2}))
+
+    async def test_session_values_are_scoped_and_cleared_on_legacy_reports(self):
+        instance = self.coordinator(coordinator_tests._device_map())
+        sample = {"deviceId": "one", "startedAt": "2026-12-14T23:59:00Z",
+                  "endedAt": "2026-12-15T00:00:00Z", "estimatedKwh": 0, "peakA": False,
+                  "estimatedCost": float("nan"), "unknown": "ignore"}
+        instance.api.request = mock.AsyncMock(return_value={"lastSessions": [
+            None, {**sample, "deviceType": "collector"}, {**sample, "deviceType": "trigger", "peakA": 2},
+            {**sample, "deviceType": "gate", "endedAt": "invalid"},
+        ]})
+        await instance._read_daily_tools()
+        self.assertEqual(len(instance.last_sessions), 2)
+        self.assertEqual(instance.last_sessions["trigger", "one"]["peakA"], 2)
+        self.assertEqual(instance.last_sessions["collector", "one"], {
+            "startedAt": "2026-12-14T23:59:00+00:00", "endedAt": "2026-12-15T00:00:00+00:00",
+            "estimatedKwh": 0,
+        })
+        instance.api.request.return_value = {"tools": []}
+        await instance._read_daily_tools()
+        self.assertEqual(instance.last_sessions, {})
+
     async def test_daily_report_errors_and_missing_tools_do_not_report_zero(self):
         instance = self.coordinator(coordinator_tests._device_map())
         instance.api.request = mock.AsyncMock(return_value={"tools": [

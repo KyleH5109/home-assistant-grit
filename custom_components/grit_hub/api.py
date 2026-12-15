@@ -161,7 +161,7 @@ class GritHubApiClient:
         normalized_type = _normalize_path_component(
             device_type, label="Device type"
         )
-        if normalized_type not in DEVICE_TYPES:
+        if normalized_type not in (*DEVICE_TYPES, "outlet"):
             raise GritHubValidationError("Device type is invalid")
         data = await self.request(
             "GET",
@@ -506,6 +506,8 @@ def sanitize_device_data(
         limit = 100 if field == "batteryLevel" else 1_000_000
         if type(raw) in (int, float) and 0 <= raw <= limit:
             sanitized[field] = raw
+    if device_type == "collector" and value.get("collectorType") == "iR/RF":
+        sanitized["collectorType"] = "iR/RF"
     if device_type == "trigger":
         for field in ("triggerType", "powerProfile", "collectorId"):
             text = _bounded_device_text(value.get(field))
@@ -517,6 +519,8 @@ def sanitize_device_data(
         sanitized["automaticMode"] = value["automaticMode"]
 
     if device_type == "gate":
+        if type(value.get("ampWarning")) is bool:
+            sanitized["ampWarning"] = value["ampWarning"]
         for field in ("gateClosed", "gateOpen"):
             endpoint = value.get(field)
             if type(endpoint) is int and 0 <= endpoint <= 100:

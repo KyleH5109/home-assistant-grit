@@ -60,9 +60,11 @@ if os.environ.get("GRIT_HUB_HA_SMOKE") == "1":
             )
 
         collections = {
+            "outlet": [{"id": "plug-one"}],
+            "powerbank": [{"id": "bank-one"}],
             "collector": [{"id": "collector-one", "displayName": "Test Collector"}],
             "gate": [{"id": "gate-one", "displayName": "Test Gate",
-                      "gateClosed": 50, "gateOpen": 96, "version": "1.2.0"}],
+                      "ampWarning": True, "gateClosed": 50, "gateOpen": 96, "version": "1.2.0"}],
             "airquality": [
                 {
                     "id": "air-one",
@@ -99,7 +101,15 @@ if os.environ.get("GRIT_HUB_HA_SMOKE") == "1":
 
         async def _daily(request):
             assert request.query["period"] == "today"
-            return web.json_response({"tools": [
+            assert request.query["includeSessions"] == "1"
+            sessions = [
+                {"deviceId": key, "deviceType": kind, "durationSeconds": 60, "estimatedKwh": 0.005,
+                 "estimatedCost": 0, "peakA": 3, "coveragePercent": 80, "highCurrentMoves24h": 2,
+                 "moves24h": 7, "startedAt": "2026-12-14T23:59:30Z", "endedAt": "2026-12-15T00:00:30Z"}
+                for kind, key in (("trigger", "tool-one"), ("gate", "gate-one"), ("collector", "collector-one"),
+                                  ("powerbank", "bank-one"), ("outlet", "plug-one"))
+            ]
+            return web.json_response({"lastSessions": sessions, "tools": [
                 {"toolId": "tool-one", "runtimeHours": 1.25, "kwh": 0.75},
                 {"toolId": "other", "runtimeHours": 9, "kwh": 99},
             ]})
@@ -137,7 +147,7 @@ if os.environ.get("GRIT_HUB_HA_SMOKE") == "1":
             app.router.add_get("/api/" + kind + "/{key}", _detail)
         app.router.add_get("/health-check", _health_check)
         app.router.add_get("/api/hub", _hub)
-        for device_type in DEVICE_TYPES:
+        for device_type in (*DEVICE_TYPES, "outlet"):
             app.router.add_get(
                 f"/api/{device_type}",
                 lambda request, device_type=device_type: _collection(request, device_type),
@@ -228,6 +238,9 @@ if os.environ.get("GRIT_HUB_HA_SMOKE") == "1":
 
             hub = hass.states.get(uid("hub"))
             assert hub.state == "on"
+            assert hub.attributes["icon"] == "grit:grit-hub"
+            assert hass.states.get(uid("gate")).attributes["icon"] == "grit:gate"
+            assert "entity_picture" not in hass.states.get(uid("gate")).attributes
             assert hub.attributes["installed_version"] == "1.1.1197"
             assert hub.attributes["latest_version"] == "1.1.1200"
             assert hass.states.get(uid("gate")).attributes["latest_version"] == "1.2.1"
@@ -462,6 +475,14 @@ if os.environ.get("GRIT_HUB_HA_SMOKE") == "1":
             runtime = entity_id("sensor", "trigger_tool-one_runtimeHours")
             energy = entity_id("sensor", "trigger_tool-one_kwh")
             assert hass.states.get(runtime).state == "1.25"
+            assert hass.states.get(entity_id("binary_sensor", "gate_gate-one_ampWarning")).state == "on"
+            assert hass.states.get(entity_id("sensor", "gate_gate-one_highCurrentMoves24h")).state == "2"
+            for key in ("trigger_tool-one", "collector_collector-one", "powerbank_bank-one", "outlet_plug-one"):
+                session = hass.states.get(entity_id("sensor", key + "_estimatedKwh"))
+                assert session.state == "0.005"
+                assert "state_class" not in session.attributes
+                assert session.attributes["coveragePercent"] == 80
+                assert hass.states.get(entity_id("sensor", key + "_estimatedCost")).state == "0"
             assert hass.states.get(energy).state == "0.75"
             assert "state_class" not in hass.states.get(energy).attributes
             assert registry.async_get(entity_id("sensor", "airquality_air-one_num03")).disabled

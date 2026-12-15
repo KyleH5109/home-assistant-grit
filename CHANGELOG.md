@@ -3,6 +3,12 @@
 All notable project changes are recorded here. This project uses semantic
 versioning for public releases.
 
+## 0.5.1 — 2026-12-15
+
+- Show device-specific icons in Home Assistant Updates and the Hub's servo current warning on Gates.
+- Read last-run estimates for metered Triggers and Collectors, recurring high-current Gate movements and the latest Powerbank and Outlet intervals when supported by Hub software. Reports permission is required for these readings.
+- Include current-capable Laser Triggers and retain daily tool reporting on older Hubs.
+
 ## 0.5.0 — 2026-12-15
 
 - Install Hub software and device-family firmware from Home Assistant’s Updates page. Use the separate Update all device firmware action to start the Hub’s own queue.
