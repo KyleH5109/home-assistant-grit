@@ -104,6 +104,16 @@ class StartupHydrationTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(combined.count("reconciliation was incomplete"), 3)
             self.assertEqual(combined.count("GRITLock startup state hydration"), 2)
 
+    async def test_telemetry_pass_includes_air_filter(self):
+        instance, api = self.coordinator({
+            "airquality": [{"id": "filter", "controlType": "ir"}, {"id": "monitor"}],
+        })
+        instance.set_mqtt_connected(True)
+        self.assertTrue(instance.start_state_reconciliation())
+        await self.wait_until_idle(instance)
+        self.assertEqual(api.telemetry_calls, [("airquality", "filter")])
+        await instance.async_stop_state_reconciliation()
+
     async def test_request_waits_for_readiness_and_gate_sts_hydrates(self):
         devices = coordinator_tests._device_map()
         devices["rfid"] = []

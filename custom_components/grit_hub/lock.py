@@ -9,30 +9,76 @@ from homeassistant.exceptions import HomeAssistantError
 
 from .api import GritHubApiError, obj_id
 from .const import DEVICE_CONFIRM_TIMEOUT, DOMAIN, HUB_CONFIRM_TIMEOUT
-from .entity import GritHubEntity
+from .entity import GritHubEntity, follow_inventory
 
 
 async def async_setup_entry(hass, entry, async_add_entities):
     coordinator = hass.data[DOMAIN][entry.entry_id]["coordinator"]
-    entities = [GritHubSystemLock(coordinator)]
-    readers = coordinator.data.get("devices", {}).get("rfid", [])
-    identifiers = [
-        str(device.get("id")).strip()
-        if isinstance(device, dict)
-        and not isinstance(device.get("id"), bool)
-        and isinstance(device.get("id"), (str, int))
-        else None
-        for device in readers
-    ]
-    counts = Counter(
-        identifier
-        for identifier in identifiers
-        if identifier and len(identifier) <= 128 and identifier.isprintable()
-    )
-    for device, identifier in zip(readers, identifiers):
-        if identifier and counts[identifier] == 1:
-            entities.append(GritHubRfidLock(coordinator, "rfid", device))
-    async_add_entities(entities)
+    def build():
+        entities = [GritHubSystemLock(coordinator)]
+        readers = coordinator.data.get("devices", {}).get("rfid", [])
+        identifiers = [
+            str(device.get("id")).strip()
+            if isinstance(device, dict)
+            and not isinstance(device.get("id"), bool)
+            and isinstance(device.get("id"), (str, int))
+            else None
+            for device in readers
+        ]
+        counts = Counter(
+            identifier
+            for identifier in identifiers
+            if identifier and len(identifier) <= 128 and identifier.isprintable()
+        )
+        for device, identifier in zip(readers, identifiers):
+            if identifier and counts[identifier] == 1:
+                entities.append(GritHubRfidLock(coordinator, "rfid", device))
+        for dev in coordinator.data.get("devices", {}).get("trigger", []):
+            if dev.get("gritLockEnabled") is True and dev.get("id") is not None:
+                entities.append(GritHubTriggerLock(coordinator, entry.entry_id, dev))
+        return entities
+
+    follow_inventory(entry, coordinator, async_add_entities, build)
+
+
+class GritHubTriggerLock(GritHubEntity, LockEntity):
+    _attr_name = "Individual GRITLock"
+
+    def __init__(self, coordinator, entry_id, device):
+        super().__init__(coordinator, "trigger", device)
+        self._attr_unique_id = f"grit_hub_{entry_id}_trigger_{self._device_id}_lock"
+
+    @property
+    def available(self):
+        row = self.current_device_observation
+        return bool(self.live_available and row and row.get("gritLockEnabled") is True
+                    and row.get("onlineStatus") is True
+                    and "trigger" not in self.coordinator.data.get("errors", {}))
+
+    @property
+    def is_locked(self):
+        return self.coordinator.trigger_lock_state(self.current_device_observation) if self.available else None
+
+    async def async_lock(self, **kwargs):
+        await self._set_locked(True)
+
+    async def async_unlock(self, **kwargs):
+        await self._set_locked(False)
+
+    async def _set_locked(self, locked):
+        if not self.available:
+            raise HomeAssistantError("Trigger is unavailable")
+        generation = self.coordinator.mqtt_connection_generation
+        boundary = self.coordinator.mqtt_receive_sequence
+        try:
+            await self.coordinator.api.set_trigger_lock(str(self._device_id), locked)
+        except GritHubApiError as err:
+            raise HomeAssistantError(str(err)) from err
+        if not await self.coordinator.async_wait_for_gritlock_state(
+            locked, trigger_id=str(self._device_id), after_connection_generation=generation,
+            after_receive_sequence=boundary, timeout=DEVICE_CONFIRM_TIMEOUT,
+        ):
+            raise HomeAssistantError("Trigger lock state could not be confirmed")
 
 
 class GritHubSystemLock(GritHubEntity, LockEntity):

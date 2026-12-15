@@ -10,7 +10,44 @@ from .api import obj_id, obj_name
 from .const import DOMAIN
 from .coordinator import MQTT_STATE_KEY
 
-DIAGNOSTIC_ATTRIBUTE_KEYS = ("status", "state", "mode")
+DIAGNOSTIC_ATTRIBUTE_KEYS = (
+    "status", "state", "mode", "deactivationDelay", "collectorId", "isLatching",
+    "powerProfile", "delayOnSeconds", "delayOffSeconds", "minimumRunMinutes",
+    "minimumSpeed", "maximumSpeed", "minimumOpenGates",
+)
+
+
+def follow_inventory(entry, coordinator, async_add_entities, build, on_report=None):
+    """Build platform entities once per inventory change, without reloading MQTT."""
+    registered = {}
+    previous = None
+
+    def reconcile():
+        nonlocal previous
+        inventory = coordinator.platform_inventory
+        signature = (inventory, tuple(
+            (obj_id(row), row.get("gritLockEnabled"))
+            for row in coordinator.data.get("devices", {}).get("trigger", [])
+        ))
+        initial = previous is None
+        additions = []
+        if initial or previous != signature:
+            previous = signature
+            for uid, key in list(registered.items()):
+                if key and key[0] in inventory and key[1] not in inventory[key[0]]:
+                    del registered[uid]
+            for entity in build():
+                if entity.unique_id not in registered:
+                    key = (entity.device_type, str(entity._device_id)) if entity.device_type else None
+                    registered[entity.unique_id] = key
+                    additions.append(entity)
+        if on_report:
+            on_report(additions, registered)
+        if initial or additions:
+            async_add_entities(additions)
+
+    reconcile()
+    entry.async_on_unload(coordinator.async_add_listener(reconcile))
 
 
 class GritHubEntity(CoordinatorEntity):

@@ -170,7 +170,31 @@ class GritHubApiClient:
             sanitize_device_data(item, device_type=normalized_type)
             for item in items
         ]
-        return [item for item in sanitized if item]
+        if any(obj_id(item) is None for item in sanitized):
+            raise GritHubApiError("Missing device identifier in inventory")
+        if len({str(obj_id(item)) for item in sanitized}) != len(sanitized):
+            raise GritHubApiError("Duplicate device identifier in inventory")
+        return sanitized
+
+    async def trigger_sample(self, identifier: str) -> tuple[bool | None, dict[str, float]]:
+        key = _normalize_path_component(identifier, label="Trigger identifier")
+        row = await self.request("GET", f"/api/trigger/{quote(key, safe='')}",
+                                 timeout=REST_DISCOVERY_TIMEOUT)
+        if not isinstance(row, dict) or str(obj_id(row)) != key:
+            return None, {}
+        state = row.get("state")
+        readings = {}
+        for field in ("sensorCurrent", "sensorAvgCurrent", "sensorMinCurrent",
+                      "sensorMaxCurrent", "voltAmps"):
+            value = row.get(field)
+            if type(value) in (int, float) and 0 <= value <= 1_000_000:
+                readings[field] = value
+        return (state if type(state) is bool else None), readings
+
+    async def set_trigger_lock(self, identifier: str, locked: bool) -> None:
+        key = _normalize_path_component(identifier, label="Trigger identifier")
+        await self.request("PUT", f"/api/trigger/{quote(key, safe='')}/gritlock/{str(locked).lower()}",
+                           timeout=REST_DISCOVERY_TIMEOUT)
 
     async def get_rfid_device(self, device_id: str) -> dict[str, Any]:
         """Read and strictly sanitize one RFID reader detail response."""
@@ -210,6 +234,7 @@ class GritHubApiClient:
             "gate",
             "rfid",
             "trigger",
+            "airquality",
         }:
             raise GritHubValidationError("Telemetry device type is invalid")
         if not isinstance(device_id, str):
@@ -447,6 +472,27 @@ def sanitize_device_data(
     if version is not None:
         sanitized["version"] = version
 
+    fields = {
+        "trigger": ("activationCurrent", "batteryLevel", "deactivationDelay"),
+        "airquality": ("sensorCurrent", "dylos05", "dylos25"),
+        "collector": ("delayOnSeconds", "delayOffSeconds", "minimumRunMinutes",
+                      "minimumSpeed", "maximumSpeed", "minimumOpenGates"),
+    }
+    for field in fields.get(device_type, ()):
+        raw = value.get(field)
+        limit = 100 if field == "batteryLevel" else 1_000_000
+        if type(raw) in (int, float) and 0 <= raw <= limit:
+            sanitized[field] = raw
+    if device_type == "trigger":
+        for field in ("triggerType", "powerProfile", "collectorId"):
+            text = _bounded_device_text(value.get(field))
+            if text:
+                sanitized[field] = text
+        if type(value.get("isLatching")) is bool:
+            sanitized["isLatching"] = value["isLatching"]
+    if device_type == "airquality" and type(value.get("automaticMode")) is bool:
+        sanitized["automaticMode"] = value["automaticMode"]
+
     if device_type == "gate":
         for field in ("gateClosed", "gateOpen"):
             endpoint = value.get(field)
@@ -561,16 +607,13 @@ def sanitize_collector_device_data(value: Any) -> dict[str, Any]:
 
 def normalise_list(data: Any) -> list[dict[str, Any]]:
     """Convert common API list shapes into a list of dictionaries."""
-    if data is None:
-        return []
-    if isinstance(data, list):
-        return [x for x in data if isinstance(x, dict)]
+    rows = data
     if isinstance(data, dict):
-        for key in ("items", "data", "results", "devices", "records"):
-            value = data.get(key)
-            if isinstance(value, list):
-                return [x for x in value if isinstance(x, dict)]
-    return []
+        rows = next((data[k] for k in ("items", "data", "results", "devices", "records")
+                     if isinstance(data.get(k), list)), None)
+    if not isinstance(rows, list) or any(not isinstance(row, dict) for row in rows):
+        raise GritHubApiError("Incomplete device collection")
+    return rows
 
 
 def obj_id(obj: dict[str, Any]) -> str | int | None:

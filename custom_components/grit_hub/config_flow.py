@@ -303,7 +303,7 @@ def _api_schema(
     defaults = defaults or {}
     base_url = (
         vol.Required(CONF_BASE_URL, default=defaults[CONF_BASE_URL])
-        if reconfigure
+        if CONF_BASE_URL in defaults
         else vol.Required(CONF_BASE_URL)
     )
     token = (
@@ -510,6 +510,30 @@ class GritHubConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             return await self.async_step_mqtt_broker()
         return self._show_advanced_form()
 
+    _discovered_url: str | None = None
+
+    async def async_step_zeroconf(self, discovery_info):
+        """Use the advertised address only as a suggested form value."""
+        host = discovery_info.hostname.rstrip(".") if discovery_info.hostname else ""
+        if not host or any(not (c.isalnum() or c in ".-") for c in host):
+            return self.async_abort(reason="cannot_connect")
+        hub_id = extract_rest_mqtt_discovery(
+            [{"id": discovery_info.properties.get("deviceid")}]
+        ).hub_id
+        self._discovered_url = f"http://{host}"
+        await self.async_set_unique_id(hub_id or self._discovered_url)
+        self._abort_if_unique_id_configured()
+        if hub_id and self._known_hub(hub_id):
+            return self.async_abort(reason="already_configured")
+        return await self.async_step_user()
+
+    def _known_hub(self, hub_id):
+        # Entries created before discovery used a URL as the unique ID.
+        return any(
+            entry.data.get(CONF_MQTT_HUB_ID) == hub_id
+            for entry in self.hass.config_entries.async_entries(DOMAIN)
+        )
+
     async def async_step_user(
         self, user_input: dict[str, Any] | None = None
     ):
@@ -543,6 +567,12 @@ class GritHubConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 except Exception:
                     errors["base"] = "cannot_connect"
                 else:
+                    hub_id = extract_rest_mqtt_discovery([hub]).hub_id
+                    if hub_id:
+                        await self.async_set_unique_id(hub_id)
+                        self._abort_if_unique_id_configured()
+                        if self._known_hub(hub_id):
+                            return self.async_abort(reason="already_configured")
                     return await self._async_discover_installation(
                         normalized,
                         hub,
@@ -550,7 +580,9 @@ class GritHubConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
         return self.async_show_form(
             step_id="user",
-            data_schema=vol.Schema(_api_schema()),
+            data_schema=vol.Schema(_api_schema(
+                {CONF_BASE_URL: self._discovered_url} if self._discovered_url else {}
+            )),
             errors=errors,
         )
 

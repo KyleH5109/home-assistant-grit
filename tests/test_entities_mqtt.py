@@ -74,6 +74,8 @@ class SensorEntity:
 
 
 class SensorDeviceClass:
+    CURRENT = "current"
+    BATTERY = "battery"
     SIGNAL_STRENGTH = "signal_strength"
     TIMESTAMP = "timestamp"
     TEMPERATURE = "temperature"
@@ -352,6 +354,14 @@ class FakeApi:
 
 
 class FakeCoordinator:
+    platform_inventory = {}
+    last_complete_inventory = None
+    tool_currents = {}
+
+    def tool_running(self, row):
+        return row.get("state")
+
+    update_status = None
     hub_device_id = "hub-registry-id"
 
     def async_add_listener(self, listener):

@@ -94,6 +94,10 @@ class FakeEntry:
 
 
 class FakeConfigEntries:
+    def async_entries(self, domain):
+        return []
+
+
     def __init__(self):
         self.update_calls = []
         self.reload_calls = []
@@ -398,6 +402,20 @@ class ConfigFlowMqttTests(unittest.TestCase):
         user_input.update(overrides or {})
         flow = FLOW_MODULE.GritHubConfigFlow()
         return flow, _run_immediate(flow.async_step_user(user_input))
+
+    def test_zeroconf_and_manual_setup_share_identity(self):
+        flow = FLOW_MODULE.GritHubConfigFlow()
+        info = types.SimpleNamespace(hostname="workshop.local.",
+                                     properties={"deviceid": FABRICATED_HUB_ID})
+        result = _run_immediate(flow.async_step_zeroconf(info))
+        self.assertEqual(result["step_id"], "user")
+        self.assertEqual(flow.unique_id, FABRICATED_HUB_ID)
+        self.assertEqual(flow._discovered_url, "http://workshop.local")
+        self.assertEqual(FakeApi.hub_calls, 0)
+        manual, _ = self.submit_api()
+        self.assertEqual(manual.unique_id, flow.unique_id)
+        flow.hass.config_entries.async_entries = lambda domain: [self.existing_entry()]
+        self.assertTrue(flow._known_hub(FABRICATED_HUB_ID))
 
     def manual_flow(self):
         self.probe_result = types.SimpleNamespace(

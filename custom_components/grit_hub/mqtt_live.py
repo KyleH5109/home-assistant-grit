@@ -76,6 +76,14 @@ _ALLOWED_MQTT_PAYLOAD_KEYS = frozenset(
         "source_timestamp",
         "timestamp",
         "ts",
+        "numberConcentration",
+        "nc",
+        "dylos05",
+        "dylos25",
+        "sensorCurrent",
+        "c",
+        "batteryLevel",
+        "b",
         "particulateMatter",
         "pm",
         "carbonDioxide",
@@ -437,9 +445,11 @@ class GritLiveMqtt:
             if isinstance(value, bool) or isinstance(value, int):
                 sanitized[key] = value
             elif (
-                key in {"particulateMatter", "pm"}
-                and isinstance(value, list)
-                and len(value) in {3, 4}
+                isinstance(value, list)
+                and (
+                    (key in {"particulateMatter", "pm"} and len(value) in {3, 4})
+                    or (key in {"numberConcentration", "nc"} and len(value) in {6, 8})
+                )
             ):
                 if all(
                     item is None

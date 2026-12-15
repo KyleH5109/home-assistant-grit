@@ -355,6 +355,33 @@ def _apply_mqtt_connection_state(
         ready_future.set_result(connected)
 
 
+def _follow_devices(hass, entry, coordinator):
+    """Retire only this entry's peripherals absent from a usable family list."""
+    previous = None
+
+    def reconcile():
+        nonlocal previous
+        inventory = coordinator.platform_inventory
+        if inventory == previous or not inventory:
+            return
+        if ("hub" in coordinator.data.get("errors", {})
+                or coordinator.hub_data.get("id") != entry.data.get(CONF_MQTT_HUB_ID)):
+            return
+        previous = inventory
+        registry = dr.async_get(hass)
+        for device in list(dr.async_entries_for_config_entry(registry, entry.entry_id)):
+            for identifier in device.identifiers:
+                if len(identifier) != 3 or identifier[0] != DOMAIN:
+                    continue
+                _, kind, key = identifier
+                if kind in inventory and key not in inventory[kind]:
+                    registry.async_remove_device(device.id)
+                    break
+
+    reconcile()
+    entry.async_on_unload(coordinator.async_add_listener(reconcile))
+
+
 def _remove_retired_button_entities(
     hass: HomeAssistant,
     entry: ConfigEntry,
@@ -579,6 +606,9 @@ async def async_setup_entry(
             "runtime": runtime,
         }
         _remove_retired_button_entities(hass, entry)
+        _follow_devices(hass, entry, coordinator)
+        entry.async_on_unload(coordinator.async_add_listener(coordinator.monitor_tools))
+        coordinator.monitor_tools()
         # Platforms load concurrently. Register the Hub before any children.
         coordinator.hub_device_id = dr.async_get(hass).async_get_or_create(
             config_entry_id=entry.entry_id,
@@ -661,7 +691,7 @@ async def async_remove_config_entry_device(
 ) -> bool:
     """Allow manual removal of devices absent from the last complete inventory.
 
-    Automatic pruning is not implemented. Returns False while a device is still
+    Returns False while a device is still
     present in the last successful complete Hub inventory, or when inventory
     completeness is unknown.
     """

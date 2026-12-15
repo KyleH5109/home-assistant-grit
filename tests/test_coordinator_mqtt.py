@@ -3867,6 +3867,21 @@ class CollectorStateReconciliationTests(unittest.IsolatedAsyncioTestCase):
             "isOnline": online,
         }
 
+    async def test_settled_collector_omits_target_but_pending_requires_it(self):
+        key = "collector-fabricated"
+        api = FakeApi({"collector": [{"id": key}]})
+        instance = self.coordinator(api)
+        detail = self.detail(False)
+        del detail["stateChangingTo"]
+        api.collector_details[key] = detail
+        instance.data = await instance._async_update_data()
+        self.assertIs(instance.collector_online(key), True)
+        self.assertIs(instance.collector_display_state(key), False)
+        detail.update(state=True, stateChanging=True)
+        instance.data = await instance._async_update_data()
+        self.assertIn("collector_state", instance.data["errors"])
+        self.assertIs(instance.collector_display_state(key), False)
+
     async def test_startup_and_periodic_reads_replace_collection_state(self):
         api = FakeApi(
             {

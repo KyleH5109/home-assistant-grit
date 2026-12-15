@@ -12,31 +12,38 @@ from .const import (
     DOMAIN,
     SWITCH_DEVICE_TYPES,
 )
-from .entity import GritHubEntity
+from .entity import GritHubEntity, follow_inventory
 
 
 async def async_setup_entry(hass, entry, async_add_entities):
     coordinator = hass.data[DOMAIN][entry.entry_id]["coordinator"]
-    entities = []
-    for dev_type in SWITCH_DEVICE_TYPES:
-        for dev in coordinator.data.get("devices", {}).get(dev_type, []):
-            if obj_id(dev) is not None:
-                entities.append(GritHubDeviceSwitch(coordinator, dev_type, dev))
-    for dev in coordinator.data.get("devices", {}).get("airquality", []):
-        version = dev.get("version")
-        sensor_only = isinstance(version, str) and version.startswith(
-            ("4.1.", "5.1.")
-        )
-        if (
-            obj_id(dev) is not None
-            and not sensor_only
-            and dev.get("controlType") in {"inline", "ir", "rf"}
-        ):
-            entities.append(GritHubAirFilterSwitch(coordinator, dev))
-    async_add_entities(entities)
+    def build():
+        entities = []
+        for dev_type in SWITCH_DEVICE_TYPES:
+            for dev in coordinator.data.get("devices", {}).get(dev_type, []):
+                if obj_id(dev) is not None:
+                    entities.append(GritHubDeviceSwitch(coordinator, dev_type, dev))
+        for dev in coordinator.data.get("devices", {}).get("airquality", []):
+            version = dev.get("version")
+            sensor_only = isinstance(version, str) and version.startswith(
+                ("4.1.", "5.1.")
+            )
+            if (
+                obj_id(dev) is not None
+                and not sensor_only
+                and dev.get("controlType") in {"inline", "ir", "rf"}
+            ):
+                entities.append(GritHubAirFilterSwitch(coordinator, dev))
+        return entities
+
+    follow_inventory(entry, coordinator, async_add_entities, build)
 
 
 class GritHubDeviceSwitch(GritHubEntity, SwitchEntity):
+    @property
+    def extra_state_attributes(self):
+        return self.diagnostic_attributes if self.device_type == "collector" else None
+
     def __init__(self, coordinator, device_type, device):
         super().__init__(coordinator, device_type, device)
         ident = obj_id(device)

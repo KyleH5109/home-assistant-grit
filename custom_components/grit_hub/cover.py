@@ -13,17 +13,20 @@ from .const import (
     GATE_CONFIRM_TIMEOUT,
     DOMAIN,
 )
-from .entity import GritHubEntity
+from .entity import GritHubEntity, follow_inventory
 
 
 async def async_setup_entry(hass, entry, async_add_entities):
     coordinator = hass.data[DOMAIN][entry.entry_id]["coordinator"]
-    entities = []
-    for dev_type in COVER_DEVICE_TYPES:
-        for dev in coordinator.data.get("devices", {}).get(dev_type, []):
-            if obj_id(dev) is not None:
-                entities.append(GritHubGateCover(coordinator, dev_type, dev))
-    async_add_entities(entities)
+    def build():
+        entities = []
+        for dev_type in COVER_DEVICE_TYPES:
+            for dev in coordinator.data.get("devices", {}).get(dev_type, []):
+                if obj_id(dev) is not None:
+                    entities.append(GritHubGateCover(coordinator, dev_type, dev))
+        return entities
+
+    follow_inventory(entry, coordinator, async_add_entities, build)
 
 
 def _bounded_position(value, device):

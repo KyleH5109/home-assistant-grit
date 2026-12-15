@@ -775,6 +775,23 @@ class GritLiveMqttTests(unittest.TestCase):
         self.assertEqual(received, [])
         client.stop()
 
+    def test_monitoring_fields_survive_mqtt_sanitizing(self):
+        received = []
+        fake = FakeClient()
+        client = self._new_client(lambda *args: received.append(args))
+        with self._paho_patch(FakeClientFactory([fake])):
+            self.assertTrue(client.start())
+        self.addCleanup(client.stop)
+        self._connect_and_acknowledge(fake)
+        for kind, suffix, packet, expected in (
+            ("trigger", "sts", b'{"b":77,"s":0}', {"b":77, "s":0}),
+            ("airquality", "q", b'{"nc":[99,85,23,6,5,1],"private":4}', {"nc":[99,85,23,6,5,1]}),
+            ("airquality", "pwr", b'{"c":1.75}', {"c":1.75}),
+        ):
+            topic = f"grit/{FABRICATED_HUB_ID}/{kind}/{FABRICATED_DEVICE_ID}/{suffix}"
+            fake.on_message(fake, None, FakeMessage(packet, topic))
+            self.assertEqual(received[-1][-1], expected)
+
     def test_only_device_telemetry_expands_compact_average_rssi(self) -> None:
         received = []
         fake = FakeClient()

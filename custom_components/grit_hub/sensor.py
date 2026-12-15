@@ -10,11 +10,21 @@ from homeassistant.helpers import entity_registry as er
 
 from .api import obj_id
 from .const import DEVICE_TYPES, DOMAIN, SENSOR_DEVICE_TYPES
-from .entity import GritHubEntity
+from .entity import GritHubEntity, follow_inventory
 
+
+COUNTS = {
+    "num03": "0.3", "num05": "0.5", "num1": "1", "num25": "2.5",
+    "num5": "5", "num10": "10",
+}
+OPTIONAL_FIELDS = {*COUNTS, "dylos05", "dylos25", "sensorCurrent", "carbonDioxide"}
 
 ENVIRONMENTAL_SENSORS = {
     "airquality": (
+        *((key, f"Particles {size} \u00b5m", "particles/0.1 L", None) for key, size in COUNTS.items()),
+        ("dylos05", "Dylos small", None, None),
+        ("dylos25", "Dylos large", None, None),
+        ("sensorCurrent", "Air handler current", "A", SensorDeviceClass.CURRENT),
         ("density01", "PM1", "µg/m³", SensorDeviceClass.PM1),
         ("density25", "PM2.5", "µg/m³", SensorDeviceClass.PM25),
         ("density4", "PM4", "µg/m³", SensorDeviceClass.PM4),
@@ -38,55 +48,69 @@ ENVIRONMENTAL_SENSORS = {
 
 async def async_setup_entry(hass, entry, async_add_entities):
     coordinator = hass.data[DOMAIN][entry.entry_id]["coordinator"]
-    entities = [
-        GritHubStatusSensor(coordinator),
-        GritHubDeviceCountSensor(coordinator),
-        GritHubIpAddressSensor(coordinator),
-        GritHubSoftwareVersionSensor(coordinator),
-    ]
-    optional = [
-        GritHubSoftwareBranchSensor(coordinator),
-        GritHubAutomaticLockTimeSensor(coordinator, entry.entry_id),
-    ]
-    for dev_type in SENSOR_DEVICE_TYPES:
-        for dev in coordinator.data.get("devices", {}).get(dev_type, []):
-            if obj_id(dev) is not None:
-                optional.append(GritHubGenericDeviceSensor(coordinator, dev_type, dev))
-                for field, name, unit, device_class in ENVIRONMENTAL_SENSORS.get(
-                    dev_type, ()
-                ):
-                    destination = optional if field == "carbonDioxide" else entities
-                    destination.append(
-                        GritHubMeasurementSensor(
-                            coordinator,
-                            entry.entry_id,
-                            dev_type,
-                            dev,
-                            field,
-                            name,
-                            unit,
-                            device_class,
+    optional = []
+
+    def build():
+        entities = [
+            GritHubStatusSensor(coordinator),
+            GritHubDeviceCountSensor(coordinator),
+            GritHubFirmwareCount(coordinator, entry.entry_id),
+            GritHubIpAddressSensor(coordinator),
+            GritHubSoftwareVersionSensor(coordinator),
+        ]
+        candidates = [
+            GritHubSoftwareBranchSensor(coordinator),
+            GritHubAutomaticLockTimeSensor(coordinator, entry.entry_id),
+        ]
+        for dev_type in SENSOR_DEVICE_TYPES:
+            for dev in coordinator.data.get("devices", {}).get(dev_type, []):
+                if obj_id(dev) is not None:
+                    if dev_type == "trigger":
+                        if dev.get("triggerType") == "SWITCH":
+                            entities.append(GritHubMeasurementSensor(
+                                coordinator, entry.entry_id, dev_type, dev,
+                                "batteryLevel", "Battery", "%", SensorDeviceClass.BATTERY))
+                        else:
+                            for key, name in (("sensorCurrent", "Current"), ("activationCurrent", "Activation current")):
+                                entities.append(GritHubMeasurementSensor(
+                                    coordinator, entry.entry_id, dev_type, dev, key, name, "A", SensorDeviceClass.CURRENT))
+                    candidates.append(GritHubGenericDeviceSensor(coordinator, dev_type, dev))
+                    for field, name, unit, device_class in ENVIRONMENTAL_SENSORS.get(
+                        dev_type, ()
+                    ):
+                        destination = candidates if field in OPTIONAL_FIELDS else entities
+                        destination.append(
+                            GritHubMeasurementSensor(
+                                coordinator,
+                                entry.entry_id,
+                                dev_type,
+                                dev,
+                                field,
+                                name,
+                                unit,
+                                device_class,
+                            )
                         )
+        for dev_type in DEVICE_TYPES:
+            for dev in coordinator.data.get("devices", {}).get(dev_type, []):
+                if obj_id(dev) is None:
+                    continue
+                candidates.append(GritHubMqttRssiSensor(coordinator, entry.entry_id, dev_type, dev))
+                entities.extend(
+                    (
+                        GritHubMqttFirmwareSensor(
+                            coordinator, entry.entry_id, dev_type, dev
+                        ),
+                        GritHubMqttLastReceivedSensor(
+                            coordinator, entry.entry_id, dev_type, dev
+                        ),
                     )
-    for dev_type in DEVICE_TYPES:
-        for dev in coordinator.data.get("devices", {}).get(dev_type, []):
-            if obj_id(dev) is None:
-                continue
-            optional.append(GritHubMqttRssiSensor(coordinator, entry.entry_id, dev_type, dev))
-            entities.extend(
-                (
-                    GritHubMqttFirmwareSensor(
-                        coordinator, entry.entry_id, dev_type, dev
-                    ),
-                    GritHubMqttLastReceivedSensor(
-                        coordinator, entry.entry_id, dev_type, dev
-                    ),
                 )
-            )
-    # The first device report often arrives after platform setup. Register
-    # each optional sensor once and keep its identity through later outages.
-    def add_reported_sensors(initial=()):
-        ready = list(initial)
+        optional[:] = candidates
+        return entities
+
+    def add_reported_sensors(ready, registered):
+        optional[:] = [sensor for sensor in optional if sensor.unique_id not in registered]
         for sensor in optional.copy():
             if sensor.native_value is not None:
                 # The first report can arrive on a later Home Assistant start.
@@ -99,13 +123,12 @@ async def async_setup_entry(hass, entry, async_add_entities):
                     ):
                         registry.async_update_entity(entity_id, hidden_by=None)
                 optional.remove(sensor)
+                registered[sensor.unique_id] = (
+                    (sensor.device_type, str(sensor._device_id)) if sensor.device_type else None
+                )
                 ready.append(sensor)
-        if ready:
-            async_add_entities(ready)
 
-    add_reported_sensors(entities)
-    if optional:
-        entry.async_on_unload(coordinator.async_add_listener(add_reported_sensors))
+    follow_inventory(entry, coordinator, async_add_entities, build, add_reported_sensors)
 
     # Older versions registered optional diagnostics before seeing a report.
     # Keep their IDs reserved for automations while waiting for a first report.
@@ -163,6 +186,24 @@ class GritHubStatusSensor(GritHubEntity, SensorEntity):
     @property
     def native_value(self):
         return "online" if self.coordinator.last_update_success else "offline"
+
+
+class GritHubFirmwareCount(GritHubEntity, SensorEntity):
+    _attr_name = "Devices with firmware updates"
+
+    def __init__(self, coordinator, entry_id):
+        super().__init__(coordinator)
+        self._attr_unique_id = f"grit_hub_{entry_id}_firmware_count"
+
+    @property
+    def native_value(self):
+        status = self.coordinator.update_status
+        return sum(status[1].values()) if status else None
+
+    @property
+    def extra_state_attributes(self):
+        status = self.coordinator.update_status
+        return status[1] if status else {}
 
 
 class GritHubDeviceCountSensor(GritHubEntity, SensorEntity):
@@ -245,13 +286,29 @@ class GritHubMeasurementSensor(GritHubEntity, SensorEntity):
         self._attr_name = name
         self._attr_native_unit_of_measurement = unit
         self._attr_device_class = device_class
+        if field in COUNTS or field in {"dylos05", "dylos25"}:
+            self._attr_entity_registry_enabled_default = False
 
     @property
     def native_value(self):
-        value = self.mqtt_state.get(self._field)
+        if self.device_type == "trigger" and self._field == "sensorCurrent":
+            running = self.coordinator.tool_running(self.current_device)
+            if running is False:
+                return 0
+            if running is True:
+                return self.coordinator.tool_currents.get(str(self._device_id), {}).get("sensorCurrent")
+            return None
+        value = self.mqtt_state.get(self._field, self.current_device.get(self._field))
         if isinstance(value, bool) or not isinstance(value, (int, float)):
             return None
         return value
+
+    @property
+    def extra_state_attributes(self):
+        if self.device_type != "trigger" or self._field != "sensorCurrent":
+            return None
+        sample = self.coordinator.tool_currents.get(str(self._device_id), {})
+        return {key: value for key, value in sample.items() if key != "sensorCurrent"}
 
     @property
     def available(self):
