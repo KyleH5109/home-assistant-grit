@@ -3,6 +3,11 @@
 All notable project changes are recorded here. This project uses semantic
 versioning for public releases.
 
+## 0.3.10 — 2026-12-14
+
+- Clear last-known gate readings when calibration changes and discard stale snapshots when devices go offline or disappear.
+- Handle malformed Hub responses through the existing error recovery path so subsequent reads can recover.
+
 ## 0.3.9 — 2026-12-14
 
 - Show the last known gate position and air filter state from an online Hub device when live reports are missing. The `state_source` attribute identifies these readings as `hub_snapshot`. Only fresh device reports can confirm gate and air filter commands.
