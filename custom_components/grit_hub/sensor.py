@@ -9,7 +9,7 @@ from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 
 from .api import obj_id
-from .const import DEVICE_TYPES, DOMAIN, SENSOR_DEVICE_TYPES
+from .const import DEVICE_TYPES, DOMAIN, SENSOR_DEVICE_TYPES, supports_current
 from .entity import GritHubEntity, follow_inventory
 
 
@@ -70,7 +70,7 @@ async def async_setup_entry(hass, entry, async_add_entities):
                             entities.append(GritHubMeasurementSensor(
                                 coordinator, entry.entry_id, dev_type, dev,
                                 "batteryLevel", "Battery", "%", SensorDeviceClass.BATTERY))
-                        else:
+                        elif supports_current(dev):
                             for key, name in (("sensorCurrent", "Current"), ("activationCurrent", "Activation current")):
                                 entities.append(GritHubMeasurementSensor(
                                     coordinator, entry.entry_id, dev_type, dev, key, name, "A", SensorDeviceClass.CURRENT))
@@ -112,6 +112,9 @@ async def async_setup_entry(hass, entry, async_add_entities):
     def add_reported_sensors(ready, registered):
         optional[:] = [sensor for sensor in optional if sensor.unique_id not in registered]
         for sensor in optional.copy():
+            if (sensor.device_type and str(sensor._device_id) not in
+                    coordinator.platform_inventory.get(sensor.device_type, ())):
+                continue
             if sensor.native_value is not None:
                 # The first report can arrive on a later Home Assistant start.
                 registry = er.async_get(hass)

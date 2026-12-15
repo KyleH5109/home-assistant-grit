@@ -35,6 +35,7 @@ class GritHubRefreshAllButton(GritHubEntity, ButtonEntity):
     async def async_press(self) -> None:
         await self.coordinator.async_request_refresh()
         self.coordinator.start_state_reconciliation()
+        self.coordinator.monitor_tools(refresh_idle=True)
 
 
 class GritHubRefreshDeviceButton(GritHubEntity, ButtonEntity):

@@ -79,6 +79,8 @@ class GritHubApiClient:
                 if "json" in ctype.lower():
                     return await resp.json(content_type=None)
                 return text
+        except ValueError as err:
+            raise GritHubApiError(f"{method.upper()} {endpoint} returned invalid data") from err
         except asyncio.TimeoutError as err:
             raise GritHubApiError(f"{method.upper()} {endpoint} timed out") from err
         except aiohttp.ClientError as err:
@@ -493,7 +495,7 @@ def sanitize_device_data(
         sanitized["version"] = version
 
     fields = {
-        "trigger": ("activationCurrent", "batteryLevel", "deactivationDelay"),
+        "trigger": ("activationCurrent", "activationMethod", "batteryLevel", "deactivationDelay"),
         "airquality": ("sensorCurrent", "dylos05", "dylos25"),
         "collector": ("delayOnSeconds", "delayOffSeconds", "minimumRunMinutes",
                       "minimumSpeed", "maximumSpeed", "minimumOpenGates"),

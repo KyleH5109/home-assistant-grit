@@ -67,6 +67,13 @@ DEVICE_TYPES = [
     "xtndr",
 ]
 
+def supports_current(trigger):
+    """Exclude switches and non-current activation methods."""
+    return trigger.get("triggerType") not in {
+        "Laser 120v", "Laser 220v", "Solenoid", "USB", "SWITCH", "E-STOP",
+    } and trigger.get("activationMethod") != 1
+
+
 SWITCH_DEVICE_TYPES = ["solenoid", "latch", "collector", "powerbank"]
 COVER_DEVICE_TYPES = ["gate"]
 SENSOR_DEVICE_TYPES = ["airquality", "climate", "presence", "pressure", "dustbin", "magswipe", "scanner", "trigger", "xtndr"]

@@ -320,9 +320,29 @@ class GritlockPipelineTests(unittest.IsolatedAsyncioTestCase):
         instance.api.set_trigger_lock.assert_awaited_once_with("one", True)
         instance.set_mqtt_connected(False)
 
+    async def test_explicit_idle_read_survives_unrelated_updates_until_stop(self):
+        devices = coordinator_tests._device_map()
+        devices["trigger"] = [{"id": "one", "state": False}]
+        instance = self.coordinator(devices)
+        instance.set_mqtt_connected(True)
+        instance.api.request = mock.AsyncMock(return_value={})
+        instance.api.trigger_sample = mock.AsyncMock(return_value=(True, {"sensorCurrent": 4}))
+        instance.monitor_tools(refresh_idle=True)
+        instance.monitor_tools()
+        self.assertIn("one", instance._meters)
+        await asyncio.sleep(0)
+        self.assertTrue(instance.tool_running(instance.data["devices"]["trigger"][0]))
+        self.assertFalse(instance._idle_checks)
+        await instance.async_stop_state_reconciliation()
+
     async def test_running_tools_cancel_late_samples_and_ignore_commands(self):
         devices = coordinator_tests._device_map()
-        devices["trigger"] = [{"id": "one", "state": False}, {"id": "two", "triggerType": "SWITCH"}]
+        devices["trigger"] = [
+            {"id": "one", "state": False}, {"id": "two", "triggerType": "SWITCH"},
+            {"id": "usb", "state": True, "triggerType": "USB"},
+            {"id": "wireless", "triggerType": "SWITCH"},
+            {"id": "contact", "activationMethod": 1, "state": True},
+        ]
         instance = self.coordinator(devices)
         instance.set_mqtt_connected(True)
         instance.api.request = mock.AsyncMock(return_value={

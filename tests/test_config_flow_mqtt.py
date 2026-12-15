@@ -406,7 +406,7 @@ class ConfigFlowMqttTests(unittest.TestCase):
     def test_zeroconf_and_manual_setup_share_identity(self):
         flow = FLOW_MODULE.GritHubConfigFlow()
         info = types.SimpleNamespace(hostname="workshop.local.",
-                                     properties={"deviceid": FABRICATED_HUB_ID})
+                                     properties={"devicetype": "hub", "deviceid": FABRICATED_HUB_ID})
         result = _run_immediate(flow.async_step_zeroconf(info))
         self.assertEqual(result["step_id"], "user")
         self.assertEqual(flow.unique_id, FABRICATED_HUB_ID)

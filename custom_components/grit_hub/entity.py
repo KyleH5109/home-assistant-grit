@@ -39,6 +39,8 @@ def follow_inventory(entry, coordinator, async_add_entities, build, on_report=No
             for entity in build():
                 if entity.unique_id not in registered:
                     key = (entity.device_type, str(entity._device_id)) if entity.device_type else None
+                    if key and key[1] not in inventory.get(key[0], ()):
+                        continue
                     registered[entity.unique_id] = key
                     additions.append(entity)
         if on_report:

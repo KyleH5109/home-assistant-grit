@@ -18,6 +18,7 @@ from .const import (
     DOMAIN,
     REST_DISCOVERY_TIMEOUT,
     SWITCH_DEVICE_TYPES,
+    supports_current,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -648,6 +649,7 @@ class GritHubCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._next_update_check = 0.0
         self._meter_slots = asyncio.Semaphore(4)
         self._meters = {}
+        self._idle_checks = {}
         self.tool_currents = {}
         self._tool_snapshot = {}
         self._meter_interval = scan_interval
@@ -2468,6 +2470,7 @@ class GritHubCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._reconciliation_enabled = False
         tasks = list(self._meters.values())
         self._meters.clear()
+        self._idle_checks.clear()
         if self._update_task:
             tasks.append(self._update_task)
         for pending in tasks:
@@ -3224,7 +3227,7 @@ class GritHubCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         value = live.get("state", row.get("state", self._tool_snapshot.get(_telemetry_identifier(row))))
         return value if type(value) is bool else None
 
-    def monitor_tools(self):
+    def monitor_tools(self, *, refresh_idle=False):
         """Start one reader for each active tool and seed missing state once."""
         if (self.mqtt_connected and time.monotonic() >= self._next_update_check
                 and (self._update_task is None or self._update_task.done())):
@@ -3243,11 +3246,16 @@ class GritHubCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     self._tool_snapshot.pop(key, None)
                     continue
                 running = self.tool_running(row)
-                if running is None and key not in self._tool_snapshot:
-                    active.add(key)
-                elif running is True and row.get("triggerType") != "SWITCH":
+                if not supports_current(row):
+                    continue
+                if refresh_idle and running is not True:
+                    self._idle_checks[key] = self.mqtt_receive_sequence
+                observed = live.get(_FIELD_OBSERVATIONS_KEY, {}).get("state", 0)
+                if (running is True or (running is None and key not in self._tool_snapshot)
+                        or observed <= self._idle_checks.get(key, -1)):
                     active.add(key)
         for key in self._meters.keys() - active:
+            self._idle_checks.pop(key, None)
             self._meters.pop(key).cancel()
             self.tool_currents.pop(key, None)
         for key in active - self._meters.keys():
@@ -3278,6 +3286,7 @@ class GritHubCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 row.pop("state", None)
             else:
                 self._tool_snapshot.setdefault(key, None)
+            self._idle_checks.pop(key, None)
             self.tool_currents[key] = value if observed <= before else {}
             self.async_update_listeners()
             await asyncio.sleep(self._meter_interval)

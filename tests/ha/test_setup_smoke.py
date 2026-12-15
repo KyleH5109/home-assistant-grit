@@ -53,7 +53,7 @@ if os.environ.get("GRIT_HUB_HA_SMOKE") == "1":
             # Minimal fields required by `sanitize_hub_data`.
             return web.json_response(
                 {
-                    "id": _HUB_ID,
+                    "id": _request.app["identity"]["id"],
                     "displayName": "Test Hub",
                     "hubVersion": "1.1.1197",
                 }
@@ -101,6 +101,7 @@ if os.environ.get("GRIT_HUB_HA_SMOKE") == "1":
             })
 
         app = web.Application()
+        app["identity"] = {"id": _HUB_ID}
         app["collections"] = collections
         app.router.add_post("/api/device/mesh-telemetry/refresh/{kind}/{key}", _telemetry)
         app.router.add_get("/api/update/status", _updates)
@@ -132,10 +133,19 @@ if os.environ.get("GRIT_HUB_HA_SMOKE") == "1":
 
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize("properties", [{"devicetype": "xtndr"}, {}])
+    async def test_non_hubs_never_offer_credentials(hass, properties):
+        result = await hass.config_entries.flow.async_init(
+            DOMAIN, context={"source": "zeroconf"},
+            data=SimpleNamespace(hostname="other.local.", properties=properties),
+        )
+        assert result["reason"] == "not_hub"
+
+    @pytest.mark.asyncio
     async def test_discovery_prefills_host_without_credentials(hass):
         result = await hass.config_entries.flow.async_init(
             DOMAIN, context={"source": "zeroconf"},
-            data=SimpleNamespace(hostname="workshop.local.", properties={"deviceid": _HUB_ID}),
+            data=SimpleNamespace(hostname="workshop.local.", properties={"devicetype": "hub", "deviceid": _HUB_ID}),
         )
         assert result["step_id"] == "user"
         fields = result["data_schema"].schema
@@ -296,6 +306,14 @@ if os.environ.get("GRIT_HUB_HA_SMOKE") == "1":
 
             # Exercise real registry additions and removals without an MQTT restart.
             collections = hub_server.app["collections"]
+            hub_server.app["identity"]["id"] = "a" * 32
+            collections["trigger"] = [{"id": "foreign", "gritLockEnabled": True}]
+            await coordinator.async_refresh()
+            await hass.async_block_till_done()
+            assert not registry.async_get_entity_id(
+                "lock", DOMAIN, f"grit_hub_{entry.entry_id}_trigger_foreign_lock"
+            )
+            hub_server.app["identity"]["id"] = _HUB_ID
             collections["trigger"] = [
                 {"id": "tool-one", "activationCurrent": 1.5, "onlineStatus": True,
                  "gritLockEnabled": True, "triggerType": "CT"},
@@ -326,6 +344,13 @@ if os.environ.get("GRIT_HUB_HA_SMOKE") == "1":
             assert registry.async_get(entity_id("sensor", "airquality_air-one_dylos25")).disabled
             coordinator.handle_mqtt_message(_HUB_ID, "trigger", "tool-one", "st", {"s": 0})
             assert hass.states.get(current).state == "0"
+            # A missed start has no inventory field. Explicit refresh reads it once.
+            refresh_id = registry.async_get_entity_id("button", DOMAIN, "grit_hub_refresh_all")
+            await hass.services.async_call("button", "press", {"entity_id": refresh_id}, blocking=True)
+            async with asyncio.timeout(2):
+                while hass.states.get(current).state != "3.75":
+                    await asyncio.sleep(0.01)
+            coordinator.handle_mqtt_message(_HUB_ID, "trigger", "tool-one", "st", {"s": 0})
             collections["trigger"] = [{"missing": "identifier"}]
             await coordinator.async_refresh()
             await hass.async_block_till_done()

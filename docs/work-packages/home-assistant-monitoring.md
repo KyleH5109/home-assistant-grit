@@ -7,7 +7,7 @@ MQTT subscription, coordinator and entity IDs. No additional broker is needed.
 | Work | Decision | Acceptance check or reason |
 |---|---|---|
 | 1. Local discovery and identity | Include | Offer the advertised Hub, keep manual setup, recognize the same Hub at another address and never move credentials on an announcement. |
-| 2. Tool monitoring | Include | Report running state, threshold, battery and amperage. Read details only for running wired tools. Discard late readings after stop. |
+| 2. Tool monitoring | Include | Report running state, threshold, battery and amperage. Seed unknown wired tool state once from detail because the list omits it. Sample periodically only while running. Discard late readings after stop. |
 | 3. Update notifications | Include | Read Hub availability and counts by family independently of control traffic. Failed requests leave status unknown. |
 | 4. Peripheral inventory | Include | Add and retire devices from validated inventories. Preserve offline devices and ignore failed or malformed lists. |
 | 5. Individual Trigger locks | Include | Preserve read-only indicators and group behavior. Confirm a command only from the intended Trigger on the same connection. |

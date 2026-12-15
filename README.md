@@ -43,7 +43,7 @@ The [entity reference](docs/ENTITIES.md) lists the full set and explains where e
 
 ### Monitoring and notifications (unreleased)
 
-- Use **Running** to start an automation when a tool turns on. The integration checks missing tool state once and samples current while a wired Trigger is running. Short runs can end between readings. These readings do not measure energy consumption.
+- Use **Running** to start an automation when a tool turns on. The integration checks missing wired tool state at startup and samples current while the tool is running. If a start report was missed, use **Refresh All** to check the tool again. Short runs can end between readings. These readings do not measure energy consumption.
 - Use **Battery** to create a low-battery alert for a wireless Trigger.
 - For an update notification, create an automation when **Hub software update available** turns on or **Devices with firmware updates** rises above zero. The count includes a breakdown by device type. Checks run about hourly. These sensors do not install updates.
 - Enable individual particle counts and Dylos readings in the device's entity list if you want to record them. They start disabled to limit database writes.

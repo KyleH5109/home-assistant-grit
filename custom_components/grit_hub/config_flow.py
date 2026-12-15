@@ -514,6 +514,9 @@ class GritHubConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
     async def async_step_zeroconf(self, discovery_info):
         """Use the advertised address only as a suggested form value."""
+        # Extenders advertise the same service. Never offer their address for Hub login.
+        if discovery_info.properties.get("devicetype") != "hub":
+            return self.async_abort(reason="not_hub")
         host = discovery_info.hostname.rstrip(".") if discovery_info.hostname else ""
         if not host or any(not (c.isalnum() or c in ".-") for c in host):
             return self.async_abort(reason="cannot_connect")

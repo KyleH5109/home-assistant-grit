@@ -354,7 +354,10 @@ class FakeApi:
 
 
 class FakeCoordinator:
-    platform_inventory = {}
+    @property
+    def platform_inventory(self):
+        return {kind: {str(obj_id(row)) for row in rows} for kind, rows in self.data["devices"].items()}
+
     last_complete_inventory = None
     tool_currents = {}
 
