@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="1002" height="1002" viewBox="0 0 1408 1408" role="img" aria-labelledby="title">
+  <title id="title">GRIT Velocity: airflow through a pipe beneath a speed gauge</title>
+  <defs>
+    <mask id="cutouts" maskUnits="userSpaceOnUse" x="0" y="0" width="1408" height="1408">
+      <rect width="1408" height="1408" fill="#fff"/>
+      <!-- Clear separation between the outer rim and orange center. -->
+      <ellipse cx="715" cy="700" rx="601" ry="613" fill="none" stroke="#000" stroke-width="25"/>
+
+      <!-- Open speedometer housing. -->
+      <path fill="#000" d="M421 510c-7 0-11-5-11-12 0-151 137-275 305-275s305 124 305 275c0 7-4 12-11 12h-68c-9 0-13-5-13-12 0-7 5-10 13-13l37-11c-20-121-133-215-263-215S472 353 452 474l38 11c8 3 13 6 13 13 0 7-5 12-14 12z"/>
+      <!-- Five broad speed marks. -->
+      <path fill="#000" d="m507 381 13-17 28 21-13 18zm85-77 19-9 17 36-18 9zm113-30h21v43h-21zm116 21 19 9-17 36-19-9zm92 69 13 17-28 22-13-18z"/>
+      <!-- Pointer and pivot. -->
+      <path fill="#000" d="M709 479 805 363c7-8 17-3 15 7l-73 127z"/>
+      <circle cx="714" cy="501" r="35" fill="#000"/>
+      <circle cx="714" cy="501" r="18" fill="#fff"/>
+
+      <!-- Two smooth pipe-wall outlines, drawn from the side. -->
+      <path d="M347 599h736c70 0 95 138 95 204 0 69-25 205-95 205H347c-70 0-73-136-73-205 0-66 4-204 73-204z" fill="none" stroke="#000" stroke-width="19" stroke-linejoin="round"/>
+      <path d="M352 635h725c35 0 34 123 34 168 0 48 0 170-34 170H352c-34 0-40-122-40-170 0-45 6-168 40-168z" fill="none" stroke="#000" stroke-width="17" stroke-linejoin="round"/>
+
+      <!-- A single leftward airflow arrow with the inlet split at right. -->
+      <path fill="#000" d="m458 806 104-69-14 48h275l78-100h57L865 805l93 120h-57l-78-97H548l14 49z"/>
+    </mask>
+  </defs>
+  <ellipse cx="715" cy="700" rx="647" ry="659" fill="#F95E01" mask="url(#cutouts)"/>
+</svg>

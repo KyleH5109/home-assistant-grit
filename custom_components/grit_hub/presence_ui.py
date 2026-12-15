@@ -178,6 +178,7 @@ async def async_register_presence_ui(hass) -> None:
     await hass.http.async_register_static_paths([
         StaticPathConfig(CARD_URL, str(assets / "presence-card.js"), False),
         StaticPathConfig(icons, str(assets / "grit-icons.js"), False),
+        StaticPathConfig("/grit-presence/update-icons", str(assets / "update-icons"), False),
     ])
     if "frontend" in hass.config.components:
         from homeassistant.components.frontend import add_extra_js_url
