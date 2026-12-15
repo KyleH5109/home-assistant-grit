@@ -104,6 +104,35 @@ class StartupHydrationTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(combined.count("reconciliation was incomplete"), 3)
             self.assertEqual(combined.count("GRITLock startup state hydration"), 2)
 
+    async def test_missing_gate_and_filter_reports_use_display_only_snapshots(self):
+        gates = [{"id": str(i), "gateClosed": 50, "gateOpen": 90} for i in range(4)]
+        air = {"id": "filter", "controlType": "ir"}
+        instance, api = self.coordinator({"gate": gates, "airquality": [air]})
+        api.get_display_snapshot = mock.AsyncMock(side_effect=lambda kind, key:
+            {"position": 90} if kind == "gate" else {"state": False})
+        instance.set_mqtt_connected(True)
+        with mock.patch.object(coordinator_module, "_RECONCILIATION_RESPONSE_TIMEOUT", 0):
+            instance.start_state_reconciliation()
+            await self.wait_until_idle(instance)
+        for row in gates:
+            gate = COVER_MODULE.GritHubGateCover(instance, "gate", row)
+            self.assertEqual(gate.current_cover_position, 100)
+            self.assertFalse(gate.is_closed)
+            self.assertEqual(gate.extra_state_attributes["state_source"], "hub_snapshot")
+            self.assertFalse(gate.mqtt_state)
+        switch = entity_tests.SWITCH_MODULE.GritHubAirFilterSwitch(instance, air)
+        self.assertIs(switch.is_on, False)
+        self.assertFalse(switch.mqtt_state)
+        self.assertIn(("airquality", "filter"), api.telemetry_calls)
+        instance.handle_mqtt_message("hub-expected", "gate", "3", "sts", {"p": 50})
+        instance.handle_mqtt_message("hub-expected", "airquality", "filter", "st", {"s": 1})
+        self.assertTrue(gate.is_closed)
+        self.assertTrue(switch.is_on)
+        self.assertNotIn("state_source", gate.extra_state_attributes)
+        self.assertIsNone(switch.extra_state_attributes)
+        instance.set_mqtt_connected(False)
+        self.assertFalse(instance.display_snapshots)
+
     async def test_request_waits_for_readiness_and_gate_sts_hydrates(self):
         devices = coordinator_tests._device_map()
         devices["rfid"] = []

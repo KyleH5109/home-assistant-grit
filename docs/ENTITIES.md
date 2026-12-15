@@ -42,9 +42,11 @@ through the same sanitized path when it carries a valid open, state, or `s`
 field or a usable position; that behaviour is unchanged here pending an owner
 decision relative to ADR 0001. Open and close use the bounded REST
 state route, capture the MQTT sequence before the command, and require a newer
-matching MQTT observation. There is no unproven REST gate-state fallback and no
-assumption that a retained MQTT status exists. A missing response leaves that
-gate Unknown without erasing valid state accepted for another gate.
+matching MQTT observation. There is no
+assumption that a retained MQTT status exists. Without a live report, the cover can display the
+online Hub record's last known `gatePosition` with `state_source: hub_snapshot`.
+The air filter can show the Hub's boolean state the same way. A snapshot
+never confirms a command. Without either source, the state stays Unknown.
 The cover maps each gate's calibrated closed and open positions to 0% and
 100%, including gates whose open value is lower than their closed value.
 Incomplete or identical endpoints leave the percentage unknown. If the Hub
@@ -148,7 +150,8 @@ latch, and powerbank.
 ### Collector
 
 Collector state comes from strict individual `GET /api/collector/{id}` fields,
-including `state`, transition fields, and online status. A command captures the
+including `state`, transition fields, and online status. The Hub clears
+`stateChangingTo` when settled. Only an active transition needs this target. A command captures the
 individual-detail generation before sending REST state `true` or `false`, then
 performs bounded detail reads. It waits through a legitimate transition and
 succeeds only for a newer, online, settled matching state. This accommodates the
