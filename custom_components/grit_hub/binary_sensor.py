@@ -65,6 +65,7 @@ class GritHubUpdateAvailable(GritHubEntity, BinarySensorEntity):
 class GritHubActivitySensor(GritHubEntity, BinarySensorEntity):
     def __init__(self, coordinator, entry_id, kind, device):
         super().__init__(coordinator, kind, device)
+        self._attr_icon = "grit:trigger" if kind == "trigger" else "grit:air-filter-control"
         self._attr_name = "Running" if kind == "trigger" else "Automatic mode"
         self._attr_unique_id = f"grit_hub_{entry_id}_{kind}_{self._device_id}_activity"
 
@@ -178,6 +179,11 @@ class GritHubDeviceMqttOnlineBinarySensor(GritHubEntity, BinarySensorEntity):
     def __init__(self, coordinator, entry_id, device_type, device):
         super().__init__(coordinator, device_type, device)
         ident = obj_id(device)
+        self._attr_icon = {
+            "dustbin": "grit:dust-bin-sensor", "pressure": "grit:pressure-sensor",
+            "scanner": "grit:asset-tracker", "xtndr": "grit:mesh-xtndr",
+            "magswipe": "grit:sign-on",
+        }.get(device_type)
         self._attr_unique_id = (
             f"grit_hub_{entry_id}_{device_type}_{ident}_mqtt_online"
         )
@@ -215,6 +221,7 @@ class GritHubDeviceMqttOnlineBinarySensor(GritHubEntity, BinarySensorEntity):
 class GritHubPresenceOccupiedBinarySensor(GritHubEntity, BinarySensorEntity):
     _attr_name = "Occupied"
     _attr_device_class = BinarySensorDeviceClass.OCCUPANCY
+    _attr_icon = "grit:presence-sensor"
 
     def __init__(self, coordinator, entry_id, device):
         super().__init__(coordinator, "presence", device)

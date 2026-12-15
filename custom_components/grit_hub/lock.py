@@ -86,7 +86,7 @@ class GritHubSystemLock(GritHubEntity, LockEntity):
 
     _attr_name = "GRITLock"
     _attr_unique_id = "grit_hub_system_gritlock"
-    _attr_icon = "mdi:shield-lock"
+    _attr_icon = "grit:grit-lock"
     _last_confirmation: tuple[int, int, int] | None = None
 
     @property
@@ -173,7 +173,7 @@ class GritHubSystemLock(GritHubEntity, LockEntity):
 class GritHubRfidLock(GritHubEntity, LockEntity):
     """RFID reader lock state from its individual REST response."""
 
-    _attr_icon = "mdi:card-account-details"
+    _attr_icon = "grit:sign-on"
 
     def __init__(self, coordinator, device_type, device) -> None:
         super().__init__(coordinator, device_type, device)

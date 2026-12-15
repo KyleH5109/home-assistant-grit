@@ -189,7 +189,7 @@ class GritHubAutomaticLockTimeSensor(GritHubEntity, SensorEntity):
 class GritHubStatusSensor(GritHubEntity, SensorEntity):
     _attr_name = "Status"
     _attr_unique_id = "grit_hub_status"
-    _attr_icon = "mdi:hubspot"
+    _attr_icon = "grit:grit-hub"
     _attr_entity_category = EntityCategory.DIAGNOSTIC
 
     @property
