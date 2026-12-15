@@ -8,7 +8,7 @@ Bring GRIT Hub gates, RFiD readers, GRITLock, and connected equipment into Home 
 
 **[Install with HACS](#install-with-hacs) · [Supported entities](#what-you-get) · [Compatibility](docs/COMPATIBILITY.md) · [Troubleshooting](docs/TROUBLESHOOTING.md)**
 
-This source targets `v0.3.10` as its baseline. This branch also includes unreleased monitoring and discovery features described below. See the [latest published release](https://github.com/gritautomationinc/home-assistant-grit/releases/latest) for release notes. This project remains a HACS Custom Repository. It is not listed in the default HACS catalogue.
+This source targets `v0.4.0`. See the [latest published release](https://github.com/gritautomationinc/home-assistant-grit/releases/latest) for release notes. This project remains a HACS Custom Repository. It is not listed in the default HACS catalogue.
 
 ## Install with HACS
 
@@ -20,6 +20,8 @@ Before you start, have Home Assistant `2026.3.0` or newer, your GRIT API URL and
 4. Open **Settings > Devices & services**. Select the discovered GRIT Hub if shown, or select **Add integration** and search for **GRIT Hub**.
 5. Check the suggested address or enter your GRIT API URL, then enter the raw bearer token. For MQTT, copy the read-only login from **Admin > Remote Access > MQTT Connections** on the Hub. Use the Hub-specific login when available.
 
+Home Assistant can discover Hubs advertised on the local network over mDNS. Confirm the suggested address before entering credentials. Manual setup remains available if discovery traffic cannot reach Home Assistant.
+
 See the [installation guide](docs/INSTALLATION.md) for manual installation, configuration, verification, and removal.
 
 ## What you get
@@ -29,7 +31,7 @@ See the [installation guide](docs/INSTALLATION.md) for manual installation, conf
 | Gates | Covers with position and open/closed state |
 | RFiD readers | Individual lock entities |
 | GRITLock | System-wide lock, automatic lock time, individual locks and read-only indicators for enabled Triggers |
-| Triggers | Running state, current and activation threshold for wired tools, wireless Trigger battery percentage, status and MQTT diagnostics |
+| Triggers | Running state, current and activation threshold for wired tools, daily runtime and estimated energy for metered tools, wireless Trigger battery percentage, status and MQTT diagnostics |
 | Air quality | Graphable PM1, PM2.5, PM4, PM10, temperature, humidity, CO₂, VOC index, and NOx index readings where reported; timed air-filter switch, automatic mode and current where reported, optional particle counts and Dylos readings |
 | Pressure | Graphable pressure and temperature readings |
 | Temp/Humidity Sensors | Graphable temperature and humidity readings |
@@ -41,9 +43,11 @@ See the [installation guide](docs/INSTALLATION.md) for manual installation, conf
 
 The [entity reference](docs/ENTITIES.md) lists the full set and explains where each state comes from. Some controls can operate physical equipment; check the target and site conditions before using them.
 
-### Monitoring and notifications (unreleased)
+### Monitoring and notifications
 
-- Use **Running** to start an automation when a tool turns on. The integration checks missing wired tool state at startup and samples current while the tool is running. If a start report was missed, use **Refresh All** to check the tool again. Short runs can end between readings. These readings do not measure energy consumption.
+- Use **Running** to start an automation when a tool turns on. The integration checks missing wired tool state at startup and samples current while the tool is running. If a start report was missed, use **Refresh All** to check the tool again. Short runs can end between readings. The **Current** attributes include average, minimum and maximum amps, apparent power (VA), interval duration (`powerTimeDuration` in milliseconds) and interval apparent energy (`voltAmpHours` in VAh) when reported.
+- **Runtime today** (hours) and **Estimated energy today** (kWh) use the Hub’s tool report and time zone. Home Assistant requests one report for all metered tools about every 15 minutes and on **Refresh All**. Values can reflect the previous day until the next refresh. The Hub account needs Reports permission. Missing tools, unsupported reports and denied requests leave values unknown.
+- The Hub estimates energy from recorded current, duration, configured voltage and phase. Actual consumption depends on power factor. The daily estimate is excluded from the Energy Dashboard.
 - Use **Battery** to create a low-battery alert for a wireless Trigger.
 - For an update notification, create an automation when **Hub software update available** turns on or **Devices with firmware updates** rises above zero. The count includes a breakdown by device type. Checks run about hourly. These sensors do not install updates.
 - Enable individual particle counts and Dylos readings in the device's entity list if you want to record them. They start disabled to limit database writes.
