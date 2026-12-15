@@ -8,7 +8,7 @@ Bring GRIT Hub gates, RFiD readers, GRITLock, and connected equipment into Home 
 
 **[Install with HACS](#install-with-hacs) Â· [Supported entities](#what-you-get) Â· [Compatibility](docs/COMPATIBILITY.md) Â· [Troubleshooting](docs/TROUBLESHOOTING.md)**
 
-This source targets `v0.5.0`. See the [latest published release](https://github.com/gritautomationinc/home-assistant-grit/releases/latest) for release notes. This project remains a HACS Custom Repository. It is not listed in the default HACS catalogue.
+This source targets `v0.5.1`. See the [latest published release](https://github.com/gritautomationinc/home-assistant-grit/releases/latest) for release notes. This project remains a HACS Custom Repository. It is not listed in the default HACS catalogue.
 
 ## Install with HACS
 
@@ -56,6 +56,20 @@ For an online Trigger with GRITLock enabled, **Individual GRITLock** controls ju
 - **Runtime today** (hours) and **Estimated energy today** (kWh) use the Hubâ€™s tool report and time zone. Home Assistant requests one report for all metered tools about every 15 minutes and on **Refresh All**. Values can reflect the previous day until the next refresh. The Hub account needs Reports permission. Missing tools, unsupported reports and denied requests leave values unknown.
 - The Hub estimates energy from recorded current, duration, configured voltage and phase. Actual consumption depends on power factor. The daily estimate is excluded from the Energy Dashboard.
 
+### Last run, Gate current and metered intervals
+
+With Reports permission, **Refresh All** and the 15-minute report request also check for session data. These sensors appear when the Hub first returns a reading. Older Hub software continues to supply the daily tool report.
+
+| Device | What Home Assistant shows |
+| --- | --- |
+| Current-measuring Trigger or Collector | Last completed run duration, peak recorded amps, estimated kWh and estimated cost. Runs can cross midnight. USB, wireless Switch, E-stop, low-voltage-only Triggers and IR/RF Collectors are excluded. |
+| Gate | **Servo current warning** follows the Hub's warning flag. Compare **High current moves in 24 h** with **Recorded moves in 24 h** to spot repeated strain. Last move duration, peak amps, estimated energy and cost use the recorded movement profile at 12 V DC. |
+| Powerbank or Outlet | Duration, current, estimated energy and cost of the last timed interval. These devices do not supply tool start and stop events. Powerbanks use their configured voltage (default 12 V). Outlets use the Hub tool voltage. |
+
+The Gate counts use movement profiles recorded after the Hub upgrade. A move counts once when recorded current stays above that Gate's configured warning threshold for its configured sustain time. Brief peaks alone do not count. The counts describe the past 24 hours and disappear when no qualifying profiles remain. A repeated warning is a reason to inspect a Gate, not a diagnosis.
+
+Run and interval reports look back 48 hours. Check **startedAt**, **endedAt**, **voltage** and **coveragePercent** in the sensor attributes. At 80% coverage, the estimate includes only the measured 80% of the run. Missing intervals are never filled with assumed load. Cost uses the Hub's flat rate per kWh (default 0.12 in your rate's currency). Recorded peaks can be lower than instantaneous peaks. These snapshots are unsuitable for the Energy Dashboard.
+
 ### Monitoring and notifications
 
 - Use **Battery** to create a low-battery alert for a wireless Trigger.
@@ -64,7 +78,7 @@ For an online Trigger with GRITLock enabled, **Individual GRITLock** controls ju
 
 ### Install Hub software and device firmware
 
-Open **Settings > Updates** as a Home Assistant administrator. Choose the GRIT update you want and review the offer before selecting **Install**. Installing the Home Assistant integration itself leaves the Hub and its devices unchanged.
+Open **Settings > Updates** as a Home Assistant administrator. Each GRIT update shows its device type icon. Choose the GRIT update you want and review the offer before selecting **Install**. Installing the Home Assistant integration itself leaves the Hub and its devices unchanged.
 
 | Select | What it updates |
 | --- | --- |
