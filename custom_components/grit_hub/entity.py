@@ -7,7 +7,7 @@ from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .api import obj_id, obj_name
-from .const import DOMAIN
+from .const import DOMAIN, supports_current
 from .coordinator import MQTT_STATE_KEY
 
 DIAGNOSTIC_ATTRIBUTE_KEYS = (
@@ -24,9 +24,13 @@ def follow_inventory(entry, coordinator, async_add_entities, build, on_report=No
 
     def reconcile():
         nonlocal previous
+        if previous is not None and not coordinator.inventory_verified:
+            return
         inventory = coordinator.platform_inventory
-        signature = (inventory, tuple(
-            (obj_id(row), row.get("gritLockEnabled"))
+        # Failed Trigger reads can retain rows from an unverified Hub poll.
+        trigger_failed = "trigger" in coordinator.data.get("errors", {})
+        signature = (inventory, trigger_failed, tuple(
+            (obj_id(row), row.get("gritLockEnabled"), row.get("triggerType"), supports_current(row))
             for row in coordinator.data.get("devices", {}).get("trigger", [])
         ))
         initial = previous is None
@@ -39,6 +43,8 @@ def follow_inventory(entry, coordinator, async_add_entities, build, on_report=No
             for entity in build():
                 if entity.unique_id not in registered:
                     key = (entity.device_type, str(entity._device_id)) if entity.device_type else None
+                    if trigger_failed and entity.device_type == "trigger":
+                        continue
                     if key and key[1] not in inventory.get(key[0], ()):
                         continue
                     registered[entity.unique_id] = key

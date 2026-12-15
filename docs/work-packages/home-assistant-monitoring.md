@@ -20,6 +20,6 @@ MQTT subscription, coordinator and entity IDs. No additional broker is needed.
 | Additional firmware telemetry, session IDs and snapshots | Defer | Separate Hub and device work. |
 
 Rows 1 through 6 are implemented locally on top of the v0.3.9 startup fix.
-The network-free suite passed 524 tests. Home Assistant 2026.11.1 and
-2026.12.2 each passed five smoke tests with simulated equipment. Physical
+The network-free suite passed 529 tests. Home Assistant 2026.11.1 and
+2026.12.2 each passed seven smoke tests with simulated equipment. Physical
 equipment and customer installations were not tested.

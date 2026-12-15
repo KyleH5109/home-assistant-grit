@@ -294,6 +294,12 @@ class GritHubMeasurementSensor(GritHubEntity, SensorEntity):
 
     @property
     def native_value(self):
+        if self.device_type == "trigger":
+            if self._field == "batteryLevel":
+                if self.current_device.get("triggerType") != "SWITCH":
+                    return None
+            elif not supports_current(self.current_device):
+                return None
         if self.device_type == "trigger" and self._field == "sensorCurrent":
             running = self.coordinator.tool_running(self.current_device)
             if running is False:

@@ -354,6 +354,7 @@ class FakeApi:
 
 
 class FakeCoordinator:
+    inventory_verified = True
     @property
     def platform_inventory(self):
         return {kind: {str(obj_id(row)) for row in rows} for kind, rows in self.data["devices"].items()}

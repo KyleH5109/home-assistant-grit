@@ -695,6 +695,7 @@ class GritHubCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._rfid_event_trailing: set[str] = set()
         self._mqtt_state_waiters: set[asyncio.Future[None]] = set()
         self.platform_inventory = {}
+        self.inventory_verified = False
         self._last_complete_inventory: frozenset[tuple[str, str]] | None = None
         self._expected_mqtt_hub_id = (
             None
@@ -3478,7 +3479,11 @@ class GritHubCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             if isinstance(key, str) and key in DEVICE_TYPES
         }
         # A family can reconcile even when an unrelated endpoint is unavailable.
-        if hub_refreshed and data["hub"].get("id") == self._expected_mqtt_hub_id:
+        self.inventory_verified = bool(
+            hub_refreshed and self._expected_mqtt_hub_id
+            and data["hub"].get("id") == self._expected_mqtt_hub_id
+        )
+        if self.inventory_verified:
             self.platform_inventory = {
                 **self.platform_inventory,
                 **{

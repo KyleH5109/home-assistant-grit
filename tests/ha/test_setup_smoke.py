@@ -306,14 +306,28 @@ if os.environ.get("GRIT_HUB_HA_SMOKE") == "1":
 
             # Exercise real registry additions and removals without an MQTT restart.
             collections = hub_server.app["collections"]
+            collections["trigger"] = [{"id": "known", "triggerType": "SWITCH", "gritLockEnabled": False}]
+            await coordinator.async_refresh()
+            await hass.async_block_till_done()
             hub_server.app["identity"]["id"] = "a" * 32
-            collections["trigger"] = [{"id": "foreign", "gritLockEnabled": True}]
+            collections["trigger"] = [{"id": "foreign", "gritLockEnabled": True},
+                                      {"id": "known", "gritLockEnabled": True}]
             await coordinator.async_refresh()
             await hass.async_block_till_done()
             assert not registry.async_get_entity_id(
                 "lock", DOMAIN, f"grit_hub_{entry.entry_id}_trigger_foreign_lock"
             )
+            assert not registry.async_get_entity_id(
+                "lock", DOMAIN, f"grit_hub_{entry.entry_id}_trigger_known_lock"
+            )
             hub_server.app["identity"]["id"] = _HUB_ID
+            # A failed collection can retain the previous, unverified rows.
+            collections["trigger"] = [{"missing": "identifier"}]
+            await coordinator.async_refresh()
+            await hass.async_block_till_done()
+            assert not registry.async_get_entity_id(
+                "lock", DOMAIN, f"grit_hub_{entry.entry_id}_trigger_known_lock"
+            )
             collections["trigger"] = [
                 {"id": "tool-one", "activationCurrent": 1.5, "onlineStatus": True,
                  "gritLockEnabled": True, "triggerType": "CT"},
@@ -361,10 +375,20 @@ if os.environ.get("GRIT_HUB_HA_SMOKE") == "1":
             assert registry.async_get(current) is None
             assert hass.states.get(current) is None
             assert entry.runtime_data.mqtt is mqtt
-            collections["trigger"] = [{"id": "tool-one", "state": False, "triggerType": "CT"}]
+            collections["trigger"] = [{"id": "tool-one", "state": False, "triggerType": "CT",
+                                       "activationMethod": 1}]
+            await coordinator.async_refresh()
+            await hass.async_block_till_done()
+            assert not entity_id("sensor", "trigger_tool-one_sensorCurrent")
+            collections["trigger"][0]["activationMethod"] = 0
             await coordinator.async_refresh()
             await hass.async_block_till_done()
             assert hass.states.get(entity_id("sensor", "trigger_tool-one_sensorCurrent")).state == "0"
+
+            collections["trigger"][0]["activationMethod"] = 1
+            await coordinator.async_refresh()
+            await hass.async_block_till_done()
+            assert hass.states.get(entity_id("sensor", "trigger_tool-one_sensorCurrent")).state == "unavailable"
 
             # A routine reload with no MQTT data must retain working diagnostics.
             await hass.config_entries.async_reload(entry.entry_id)
