@@ -375,7 +375,7 @@ if os.environ.get("GRIT_HUB_HA_SMOKE") == "1":
             async with asyncio.timeout(2):
                 while hass.states.get(cover_id).state != "closed" or hass.states.get(filter_id).state != "off":
                     await asyncio.sleep(0.01)
-            assert hass.states.get(cover_id).attributes["current_position"] == 0
+            assert "current_position" not in hass.states.get(cover_id).attributes
             assert hass.states.get(cover_id).attributes["icon"] == "grit:gate"
             assert hass.states.get(filter_id).attributes["state_source"] == "hub_snapshot"
             assert hass.states.get(collector_id).state == "off"
@@ -397,14 +397,15 @@ if os.environ.get("GRIT_HUB_HA_SMOKE") == "1":
             coordinator.handle_mqtt_message(
                 _HUB_ID, "pressure", "pressure-one", "tel", {"rssi": -60}
             )
-            coordinator.handle_mqtt_message(_HUB_ID, "gate", "gate-one", "st", {"p": "50", "av": "1.2.1"})
+            coordinator.handle_mqtt_message(_HUB_ID, "gate", "gate-one", "mv-d", {"s": 1, "p": 104, "av": "1.2.1"})
             coordinator.handle_mqtt_message(_HUB_ID, "airquality", "air-one", "q", {"co2": 650})
             await hass.async_block_till_done()
             assert devices.async_get(gate.id).sw_version == "1.2.1"
             assert registry.async_get(hidden.entity_id).hidden_by is er.RegistryEntryHider.USER
             assert hass.states.get(hidden.entity_id).state == "-60"
             assert hass.states.get(firmware_id).state == "1.2.1"
-            assert hass.states.get(cover_id).attributes["current_position"] == 0
+            assert hass.states.get(cover_id).state == "open"
+            assert "current_position" not in hass.states.get(cover_id).attributes
             assert hass.states.get(registry.async_get_entity_id("sensor", DOMAIN, co2_id)).state == "650"
             assert not registry.async_get(co2.entity_id).hidden
 

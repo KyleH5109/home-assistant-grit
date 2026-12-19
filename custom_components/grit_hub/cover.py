@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import asyncio
-import math
 
 from homeassistant.components.cover import CoverEntity, CoverEntityFeature
 from homeassistant.exceptions import HomeAssistantError
@@ -29,21 +28,6 @@ async def async_setup_entry(hass, entry, async_add_entities):
     follow_inventory(entry, coordinator, async_add_entities, build)
 
 
-def _bounded_position(value, device):
-    """Scale a live servo observation across the gate's calibrated travel."""
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
-        return None
-    if not 0 <= value <= 180 or not math.isfinite(value):
-        return None
-    closed = device.get("gateClosed")
-    opened = device.get("gateOpen")
-    if closed is None and opened is None:
-        return round(value) if value <= 100 else None
-    if closed is None or opened is None or opened == closed:
-        return None
-    return max(0, min(100, round(100 * (value - closed) / (opened - closed))))
-
-
 class GritHubGateCover(GritHubEntity, CoverEntity):
     _attr_supported_features = CoverEntityFeature.OPEN | CoverEntityFeature.CLOSE
     _attr_device_class = "gate"
@@ -61,42 +45,17 @@ class GritHubGateCover(GritHubEntity, CoverEntity):
         return self.live_available
 
     @property
-    def _display_position(self):
-        live = self.mqtt_state
-        if "position" in live or "open" in live:
-            return live.get("position")
-        return self.display_snapshot.get("position")
-
-    @property
-    def current_cover_position(self):
-        percent = _bounded_position(self._display_position, self.current_device)
-        # An explicit state wins over a conflicting endpoint in the same frame.
-        if (percent == 100 and self.is_closed is True) or (
-            percent == 0 and self.is_closed is False
-        ):
-            return None
-        return percent
-
-    @property
     def is_closed(self):
-        mqtt_state = self.mqtt_state
-        if "open" in mqtt_state:
-            open_state = mqtt_state["open"]
-            if not isinstance(open_state, bool):
-                return None
-            return not open_state
-        position = self._display_position
-        closed = self.current_device.get("gateClosed")
-        opened = self.current_device.get("gateOpen")
-        if position is not None and closed is not None and opened is not None and closed != opened:
-            return abs(position - closed) <= abs(position - opened)
-        return None
+        live = self.mqtt_state
+        source = live if "open" in live else self.display_snapshot
+        opened = source.get("open")
+        return not opened if isinstance(opened, bool) else None
 
     @property
     def extra_state_attributes(self):
         attributes = self.diagnostic_attributes
         attributes.pop("state", None)
-        if "position" not in self.mqtt_state and "open" not in self.mqtt_state and self.display_snapshot:
+        if "open" not in self.mqtt_state and "open" in self.display_snapshot:
             attributes["state_source"] = "hub_snapshot"
         return attributes
 

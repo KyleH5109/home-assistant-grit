@@ -28,7 +28,7 @@ See the [installation guide](docs/INSTALLATION.md) for manual installation, conf
 
 | Equipment or function | Home Assistant entities |
 | --- | --- |
-| Gates | Covers with position and open/closed state |
+| Gates | Open and close gates and see the state reported by GRIT. Calibration stays in GRIT. |
 | RFiD readers | Individual lock entities |
 | GRITLock | System-wide lock, automatic lock time, individual locks and read-only indicators for enabled Triggers |
 | Triggers | Running state, current and activation threshold for wired tools, daily runtime and estimated energy for metered tools, wireless Trigger battery percentage, status and MQTT diagnostics |

@@ -1126,58 +1126,21 @@ class EntityMqttTests(unittest.TestCase):
         self.assertTrue(mqtt_sensor.is_on)
         self.assertEqual(tuple(id(entity) for entity in entities), entity_ids)
 
-    def test_cover_calibrated_positions(self):
+    def test_cover_only_displays_reported_state(self):
         cover = self.gate_cover()
-        for closed, opened, position, percent in (
-            (50, 96, 50, 0), (40, 96, 40, 0), (36, 96, 96, 100),
-            (40, 96, 68, 50), (96, 40, 82, 25),
-            (53, 104, 104, 100), (180, 40, 110, 50),
-        ):
-            with self.subTest(closed=closed, opened=opened, position=position):
-                self.gate.update(gateClosed=closed, gateOpen=opened)
-                self.gate[MQTT_STATE_KEY] = {"position": position, "open": position != closed}
-                self.assertEqual(cover.current_cover_position, percent)
-                self.assertEqual(cover.is_closed, position == closed)
-
-    def test_cover_uses_strict_mqtt_position_and_open_state(self):
-        self.gate[MQTT_STATE_KEY] = {
-            "position": 87.6,
-            "open": True,
-            "online": True,
-        }
-        cover = self.gate_cover()
-        self.assertEqual(cover.current_cover_position, 88)
-        self.assertFalse(cover.is_closed)
+        self.gate.update(gateClosed=53, gateOpen=104)
+        self.gate[MQTT_STATE_KEY] = {"position": 104}
+        self.assertIsNone(cover.is_closed)
         self.gate[MQTT_STATE_KEY]["open"] = False
         self.assertTrue(cover.is_closed)
-        self.gate[MQTT_STATE_KEY]["position"] = 101
-        self.assertIsNone(cover.current_cover_position)
-
-    def test_cover_never_shows_partial_or_degenerate_calibration_as_percent(self):
-        cover = self.gate_cover()
-        self.gate[MQTT_STATE_KEY] = {"position": 50, "open": False}
-        self.gate["gateClosed"] = 50
-        self.assertIsNone(cover.current_cover_position)
-        self.gate["gateOpen"] = 50
-        self.assertIsNone(cover.current_cover_position)
-        self.gate["gateOpen"] = 96
-        self.gate[MQTT_STATE_KEY]["position"] = 49
-        self.assertEqual(cover.current_cover_position, 0)
-        self.gate[MQTT_STATE_KEY]["position"] = 98
-        self.assertIsNone(cover.current_cover_position)
-        self.gate[MQTT_STATE_KEY]["open"] = True
-        self.assertEqual(cover.current_cover_position, 100)
-        self.gate[MQTT_STATE_KEY]["position"] = True
-        self.assertIsNone(cover.current_cover_position)
+        self.assertIsNone(getattr(cover, "current_cover_position", None))
 
     def test_cover_ignores_unproven_rest_state_before_mqtt(self):
         cover = self.gate_cover()
-        self.assertIsNone(cover.current_cover_position)
         self.assertIsNone(cover.is_closed)
         self.gate["state"] = False
         self.assertNotIn("state", cover.extra_state_attributes)
         self.gate[MQTT_STATE_KEY] = {"open": "open", "position": "80"}
-        self.assertIsNone(cover.current_cover_position)
         self.assertIsNone(cover.is_closed)
 
     def test_cover_does_not_infer_movement(self):
@@ -1196,7 +1159,6 @@ class EntityMqttTests(unittest.TestCase):
         self.assertTrue(cover.available)
         self.coordinator.mqtt_connected = False
         self.assertFalse(cover.available)
-        self.assertEqual(cover.current_cover_position, 90)
         self.assertFalse(cover.is_closed)
         self.coordinator.mqtt_connected = True
         self.assertTrue(cover.available)
@@ -1281,7 +1243,6 @@ class EntityMqttTests(unittest.TestCase):
             rfid,
         )
 
-        self.assertIsNone(cover.current_cover_position)
         self.assertIsNone(cover.is_closed)
         self.assertIsNone(rfid_lock.is_locked)
 
@@ -1402,7 +1363,6 @@ class EntityMqttTests(unittest.TestCase):
             self.loop.run_until_complete(cover.async_open_cover())
             command.assert_awaited_once_with("gate", GATE_ID, True)
             self.assertFalse(cover.is_closed)
-            self.assertEqual(cover.current_cover_position, 100)
 
             command.reset_mock()
             self.loop.run_until_complete(rfid_lock.async_unlock())
@@ -1615,7 +1575,6 @@ class EntityMqttTests(unittest.TestCase):
             {("gate", GATE_ID): (True, 8)},
         )
         self.assertFalse(cover.is_closed)
-        self.assertEqual(cover.current_cover_position, 100)
 
     def test_gate_deadline_includes_slow_hub_request(self):
         self.assertEqual(COVER_MODULE.GATE_CONFIRM_TIMEOUT, 5.0)
@@ -1658,7 +1617,6 @@ class EntityMqttTests(unittest.TestCase):
             [("gate", GATE_ID, True, 1, 5.0)],
         )
         self.assertFalse(cover.is_closed)
-        self.assertEqual(cover.current_cover_position, 100)
 
     def test_contradictory_postcommand_gate_observation_fails_closed(self):
         cover = self.gate_cover()
@@ -1683,7 +1641,6 @@ class EntityMqttTests(unittest.TestCase):
             [("gate", GATE_ID, True, 0, 5.0)],
         )
         self.assertTrue(cover.is_closed)
-        self.assertEqual(cover.current_cover_position, 0)
 
     def test_gate_disconnect_during_command_fails_closed(self):
         cover = self.gate_cover()
@@ -1826,7 +1783,6 @@ class EntityMqttTests(unittest.TestCase):
 
         no_refresh.assert_not_awaited()
         self.assertTrue(cover.is_closed)
-        self.assertEqual(cover.current_cover_position, 20)
         self.assertEqual(len(self.coordinator.confirmation_calls), 2)
 
     def test_gate_command_is_not_optimistic_while_confirmation_is_pending(self):
@@ -1852,13 +1808,11 @@ class EntityMqttTests(unittest.TestCase):
             self.loop.run_until_complete(asyncio.sleep(0))
             self.assertFalse(task.done())
             self.assertTrue(cover.is_closed)
-            self.assertEqual(cover.current_cover_position, 20)
 
             self.coordinator.confirmation_block.set()
             self.loop.run_until_complete(task)
 
         self.assertFalse(cover.is_closed)
-        self.assertEqual(cover.current_cover_position, 100)
 
     def test_gate_and_rfid_confirmation_timeout_is_generic(self):
         rfid = {
