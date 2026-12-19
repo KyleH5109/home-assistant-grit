@@ -96,7 +96,6 @@ _COMMAND_STATE_FIELDS = {
     "airquality": "state",
 }
 _GATE_STARTUP_RESPONSE_TYPES = frozenset({"sts", "tel"})
-_GATE_POSITION_REPORTS = _GATE_STARTUP_RESPONSE_TYPES | {"mv-d", "p", "st"}
 _GRITLOCK_STARTUP_RESPONSE_TYPES = frozenset({"sts", "tel"})
 _RECONCILIATION_CONCURRENCY = 4
 _RECONCILIATION_MAX_TARGETS = 64
@@ -244,7 +243,7 @@ def _gate_position(value: Any) -> int | float | object:
             value = float(normalized)
         except ValueError:
             return _INVALID
-    bounded = _bounded_number(value, 0, 100)
+    bounded = _bounded_number(value, 0, 180)
     if bounded is _INVALID:
         return _INVALID
     if isinstance(bounded, float) and bounded.is_integer():
@@ -368,7 +367,7 @@ def _sanitize_mqtt_state(value: Any) -> dict[str, Any] | None:
         if field in {"open", "state", "locked", "online", "occupied"}:
             converted = _strict_bool(raw)
         elif field == "position":
-            converted = _bounded_number(raw, 0, 100)
+            converted = _bounded_number(raw, 0, 180)
         elif field == "rssi":
             converted = _bounded_number(raw, -200, 0)
         elif field in _MEASUREMENT_LIMITS:
@@ -477,12 +476,6 @@ def _preserve_mqtt_state(
                 continue
             state = _sanitize_mqtt_state(candidates[0].get(MQTT_STATE_KEY))
             if state is not None:
-                if device_type == "gate" and any(
-                    refreshed.get(key) != candidates[0].get(key)
-                    for key in ("gateClosed", "gateOpen")
-                ):
-                    # Do not reinterpret a past observation on a new scale.
-                    state.pop("position", None)
                 refreshed[MQTT_STATE_KEY] = state
 
         # Do not re-append devices omitted from a successful REST inventory.
@@ -511,22 +504,17 @@ def _payload_state(
             position = _first_valid(
                 payload,
                 ("position",),
-                lambda value: _bounded_number(value, 0, 100),
+                lambda value: _bounded_number(value, 0, 180),
             )
         if position is not _INVALID:
             updates["position"] = position
 
-        open_aliases = ("open", "state")
-        if root_message_type == "s":
-            open_aliases += ("s",)
-        open_state = _first_valid(payload, open_aliases, _strict_bool)
+        aliases = ("open", "state")
+        if root_message_type in {"s", "mv-d"}:
+            aliases += ("s",)
+        open_state = _first_valid(payload, aliases, _strict_bool)
         if open_state is not _INVALID:
             updates["open"] = open_state
-        elif position is not _INVALID:
-            if position >= 75:
-                updates["open"] = True
-            elif position <= 65:
-                updates["open"] = False
 
     # Device-originated switch observations only (ADR 0001 / AC2).
     # Hub command topic `s` is handled above; `gl` / `gls` are not switch state.
@@ -2104,7 +2092,7 @@ class GritHubCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             or device_type != "gate"
             or root_message_type not in _GATE_STARTUP_RESPONSE_TYPES
             or not isinstance(updates, dict)
-            or not isinstance(updates.get("open"), bool)
+            or ("open" not in updates and "position" not in updates)
         ):
             return False, False
 
@@ -2567,14 +2555,14 @@ class GritHubCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
     @staticmethod
     def _snapshot_context(devices, kind, key):
-        """A past position is meaningful only under the same calibration."""
+        """Keep snapshots only for a unique online device of the same type."""
         rows = [r for r in devices.get(kind, []) if _telemetry_identifier(r) == key]
         if len(rows) != 1:
             return None
         row = rows[0]
         if row.get("onlineStatus") is False or row.get(MQTT_STATE_KEY, {}).get("online") is False:
             return None
-        return (row.get("gateClosed"), row.get("gateOpen"), row.get("controlType"))
+        return (kind, row.get("controlType"))
 
     async def _async_request_device_telemetry(self) -> str | None:
         """Return a redacted summary of missing startup data, if any."""
@@ -3849,19 +3837,6 @@ class GritHubCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 )
                 return False
 
-        # Keep the existing command evidence from _payload_state. A calibrated
-        # display inference alone cannot provide a fresh command observation.
-        observed_open = updates.get("open")
-        if (
-            device_type == "gate" and root_message_type in _GATE_POSITION_REPORTS
-            and "position" in updates
-            and _first_valid(payload, ("open", "state"), _strict_bool) is _INVALID
-        ):
-            closed, opened = device.get("gateClosed"), device.get("gateOpen")
-            if closed is not None and opened is not None and closed != opened:
-                position = updates["position"]
-                updates["open"] = abs(position - opened) < abs(position - closed)
-
         next_state = dict(previous_state)
         if (
             device_type == "gate" and "open" in updates
@@ -3914,11 +3889,6 @@ class GritHubCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             else {}
         )
         for field in updates:
-            if field == "open" and updates[field] is not observed_open:
-                # Display-only reports cannot advance the confirmation boundary.
-                if updates[field] is not previous_state.get(field):
-                    next_observations.pop(field, None)
-                continue
             next_observations[field] = self._mqtt_receive_sequence
         next_state[_FIELD_OBSERVATIONS_KEY] = next_observations
 

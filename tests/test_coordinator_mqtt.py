@@ -499,33 +499,14 @@ class CoordinatorMqttTests(unittest.TestCase):
                     self.send(instance, device_id="alias-device")
                 )
 
-    def test_gate_position_and_open_derivation(self):
-        cases = ((0, False), (65, False), (75, True), (100, True))
-        for position, expected_open in cases:
-            with self.subTest(position=position):
-                instance = self.coordinator()
-                self.assertTrue(
-                    self.send(instance, payload={"p": position})
-                )
-                state = self.mqtt_state(instance)
-                self.assertEqual(state["position"], position)
-                self.assertIs(state["open"], expected_open)
-
-    def test_gate_position_only_reports_use_calibrated_endpoints(self):
-        for closed, opened in ((50, 70), (96, 40)):
-            with self.subTest(closed=closed, opened=opened):
-                instance = self.coordinator(devices={"gate": [{
-                    "id": "device-gate", "gateClosed": closed, "gateOpen": opened,
-                }]})
-                for position, expected in ((opened, True), (closed, False)):
-                    self.send(instance, message_type="sts", payload={"p": str(position)})
-                    self.assertIs(self.mqtt_state(instance).get("open"), expected)
-                self.send(instance, message_type="st", payload={"p": (closed + opened) / 2})
-                self.assertIs(self.mqtt_state(instance)["open"], False)
-                self.send(instance, message_type="st", payload={"p": opened, "open": False})
-                self.assertFalse(self.mqtt_state(instance)["open"])
-                self.send(instance, message_type="mv", payload={"p": opened})
-                self.assertFalse(self.mqtt_state(instance)["open"])
+    def test_gate_position_alone_never_reports_open_or_closed(self):
+        instance = self.coordinator(devices={"gate": [{
+            "id": "device-gate", "gateClosed": 53, "gateOpen": 104,
+        }]})
+        for topic in ("sts", "tel", "st", "mv-d"):
+            for position in (0, 53, 79, 104, 180):
+                self.send(instance, message_type=topic, payload={"p": position})
+                self.assertNotIn("open", self.mqtt_state(instance))
 
     def test_gate_mid_position_preserves_previous_open_state(self):
         instance = self.coordinator()
@@ -536,7 +517,7 @@ class CoordinatorMqttTests(unittest.TestCase):
         self.assertTrue(state["open"])
 
     def test_invalid_gate_positions_are_rejected(self):
-        values = (-1, 101, float("nan"), float("inf"), "50", 10**10000)
+        values = (-1, 181, float("nan"), float("inf"), "50", 10**10000)
         for value in values:
             with self.subTest(value=type(value).__name__):
                 instance = self.coordinator()

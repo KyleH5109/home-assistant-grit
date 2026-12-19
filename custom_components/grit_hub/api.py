@@ -239,12 +239,8 @@ class GritHubApiClient:
             return {}
         if row.get("onlineStatus") is not True or row.get("isOnline") is False:
             return {}
-        if kind == "gate":
-            position = row.get("gatePosition")
-            if type(position) in (int, float) and 0 <= position <= 100:
-                return {"position": position}
-        elif type(row.get("state")) is bool:
-            return {"state": row["state"]}
+        if type(row.get("state")) is bool:
+            return {"open" if kind == "gate" else "state": row["state"]}
         return {}
 
     async def request_device_telemetry(
@@ -521,10 +517,6 @@ def sanitize_device_data(
     if device_type == "gate":
         if type(value.get("ampWarning")) is bool:
             sanitized["ampWarning"] = value["ampWarning"]
-        for field in ("gateClosed", "gateOpen"):
-            endpoint = value.get(field)
-            if type(endpoint) is int and 0 <= endpoint <= 100:
-                sanitized[field] = endpoint
 
     if device_type == "airquality":
         control_type = value.get("controlType")

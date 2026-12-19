@@ -79,10 +79,11 @@ class ApiHubTests(unittest.TestCase):
         client = self.client()
         row = {"id": "one", "onlineStatus": True, "state": False, "gatePosition": 68}
         for kind, changes, expected in (
-            ("gate", {}, {"position": 68}),
+            ("gate", {}, {"open": False}),
             ("airquality", {}, {"state": False}),
-            ("gate", {"gatePosition": True, "newGatePosition": 90}, {}),
-            ("gate", {"gatePosition": 101}, {}),
+            ("gate", {"state": None, "newGatePosition": 90}, {}),
+            ("gate", {"gatePosition": 104, "state": True}, {"open": True}),
+            ("gate", {"state": 1}, {}),
             ("airquality", {"state": None, "desiredState": True}, {}),
             ("gate", {"onlineStatus": False}, {}),
             ("gate", {"id": "other"}, {}),
@@ -92,13 +93,14 @@ class ApiHubTests(unittest.TestCase):
             client.request = request
             self.assertEqual(asyncio.run(client.get_display_snapshot(kind, "one")), expected)
 
-    def test_gate_calibration_and_device_metadata_are_bounded(self):
-        raw = {"gateClosed": 50, "gateOpen": 96, "version": "1.2.3", "onlineStatus": False}
-        self.assertEqual(API.sanitize_device_data(raw, device_type="gate"), raw)
+    def test_gate_calibration_is_ignored_and_metadata_is_bounded(self):
+        raw = {"gateClosed": 50, "gateOpen": 180, "version": "1.2.3", "onlineStatus": False}
+        self.assertEqual(API.sanitize_device_data(raw, device_type="gate"),
+                         {"version": "1.2.3", "onlineStatus": False})
         self.assertEqual(API.sanitize_device_data(raw, device_type="trigger"),
                          {"version": "1.2.3", "onlineStatus": False})
         self.assertEqual(API.sanitize_device_data({
-            "gateClosed": True, "gateOpen": 101, "version": {}, "onlineStatus": "false",
+            "gateClosed": True, "gateOpen": 181, "version": {}, "onlineStatus": "false",
         }, device_type="gate"), {})
 
     def test_presence_collection_keeps_only_bounded_radar_configuration(self):

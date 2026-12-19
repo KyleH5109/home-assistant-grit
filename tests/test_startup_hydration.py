@@ -141,14 +141,13 @@ class StartupHydrationTests(unittest.IsolatedAsyncioTestCase):
         air = {"id": "filter", "controlType": "ir"}
         instance, api = self.coordinator({"gate": gates, "airquality": [air]})
         api.get_display_snapshot = mock.AsyncMock(side_effect=lambda kind, key:
-            {"position": 90} if kind == "gate" else {"state": False})
+            {"open": True} if kind == "gate" else {"state": False})
         instance.set_mqtt_connected(True)
         with mock.patch.object(coordinator_module, "_RECONCILIATION_RESPONSE_TIMEOUT", 0):
             instance.start_state_reconciliation()
             await self.wait_until_idle(instance)
         for row in gates:
             gate = COVER_MODULE.GritHubGateCover(instance, "gate", row)
-            self.assertEqual(gate.current_cover_position, 100)
             self.assertFalse(gate.is_closed)
             self.assertEqual(gate.extra_state_attributes["state_source"], "hub_snapshot")
             self.assertFalse(gate.mqtt_state)
@@ -156,7 +155,7 @@ class StartupHydrationTests(unittest.IsolatedAsyncioTestCase):
         self.assertIs(switch.is_on, False)
         self.assertFalse(switch.mqtt_state)
         self.assertIn(("airquality", "filter"), api.telemetry_calls)
-        instance.handle_mqtt_message("hub-expected", "gate", "3", "sts", {"p": 50})
+        instance.handle_mqtt_message("hub-expected", "gate", "3", "mv-d", {"p": 50, "s": 0})
         instance.handle_mqtt_message("hub-expected", "airquality", "filter", "st", {"s": 1})
         self.assertTrue(gate.is_closed)
         self.assertTrue(switch.is_on)
@@ -184,7 +183,7 @@ class StartupHydrationTests(unittest.IsolatedAsyncioTestCase):
                     "gate",
                     device_id,
                     "sts",
-                    {"p": "0", "sts": 1},
+                    {"p": "0", "sts": 1, "state": False},
                 )
             )
 
@@ -196,9 +195,26 @@ class StartupHydrationTests(unittest.IsolatedAsyncioTestCase):
         gate = instance.data["devices"]["gate"][0]
         entity = COVER_MODULE.GritHubGateCover(instance, "gate", gate)
         self.assertEqual(api.telemetry_calls, [("gate", "device-gate")])
-        self.assertEqual(entity.current_cover_position, 0)
         self.assertTrue(entity.is_closed)
         self.assertTrue(entity.available)
+
+    async def test_gate_move_completion_uses_reported_state_and_servo_angles(self):
+        instance, _ = self.coordinator({"gate": [
+            {"id": "g", "gateClosed": 55, "gateOpen": 104}
+        ]})
+        instance.set_mqtt_connected(True)
+        cover = COVER_MODULE.GritHubGateCover(instance, "gate", instance.data["devices"]["gate"][0])
+        for payload, opened in (
+            ({"s": 0, "p": 79}, False),
+            ({"s": 1, "p": 104}, True),
+            ({"s": 0, "p": 81}, False),
+        ):
+            before = instance.mqtt_receive_sequence
+            instance.handle_mqtt_message("hub-expected", "gate", "g", "mv-d", payload)
+            self.assertEqual(cover.is_closed, not opened)
+            self.assertTrue(await instance.async_confirm_device_state(
+                "gate", "g", opened, after_sequence=before, timeout=0.1
+            ))
 
     async def test_calibration_does_not_expand_command_confirmation_topics(self):
         instance, _ = self.coordinator({"gate": [
@@ -213,15 +229,15 @@ class StartupHydrationTests(unittest.IsolatedAsyncioTestCase):
                     "gate", "g", True, after_sequence=before, timeout=0.01
                 ))
 
-    async def test_mid_travel_display_cannot_confirm_a_gate_command(self):
-        for closed, opened, position, expected in ((36, 96, 67, True), (50, 96, 73, False)):
+    async def test_position_alone_cannot_confirm_a_gate_command(self):
+        for closed, opened, position, expected in ((36, 96, 67, True), (50, 96, 73, False), (53, 104, 104, True), (53, 104, 53, False)):
             instance, _ = self.coordinator({"gate": [
                 {"id": "g", "gateClosed": closed, "gateOpen": opened}
             ]})
             instance.set_mqtt_connected(True)
             cover = COVER_MODULE.GritHubGateCover(instance, "gate", instance.data["devices"]["gate"][0])
             instance.handle_mqtt_message("hub-expected", "gate", "g", "st", {"p": position})
-            self.assertEqual(cover.is_closed, not expected)
+            self.assertIsNone(cover.is_closed)
             self.assertFalse(await instance.async_confirm_device_state(
                 "gate", "g", expected, after_sequence=0, timeout=0.01
             ))
@@ -282,7 +298,7 @@ class StartupHydrationTests(unittest.IsolatedAsyncioTestCase):
             fake.on_message(fake, None, live.FakeMessage(data, f"grit/hub-expected/gate/g/{topic}"))
         send("st", b'{"rssi":-71,"seq":10}')
         before = instance.mqtt_receive_sequence
-        send("tel", b'{"p":96,"r":[85,43,62,78]}')
+        send("tel", b'{"open":true,"p":96,"r":[85,43,62,78]}')
         self.assertTrue(await instance.async_confirm_device_state(
             "gate", "g", True, after_sequence=before, timeout=0.05
         ))
@@ -294,7 +310,7 @@ class StartupHydrationTests(unittest.IsolatedAsyncioTestCase):
         # A newer compact sample must not make the next direct message
         # ineligible when it is newer than the previous direct sample.
         send("tel", b'{"r":[85,43,62,78],"seq":14}')
-        send("st", b'{"p":50,"rssi":-70,"seq":12}')
+        send("st", b'{"open":false,"p":50,"rssi":-70,"seq":12}')
         send("st", b'{"open":true,"rssi":-80,"seq":11}')
         send("st", b'{"online":true,"rssi":-80,"seq":11}')
         state = instance.data["devices"]["gate"][0][coordinator_module.MQTT_STATE_KEY]
@@ -351,45 +367,19 @@ class StartupHydrationTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(instance.rfid_state_generation("one"), newer)
                 self.assertIs(sensor.is_on, online)
 
-    async def test_snapshot_expires_on_recalibration_and_offline(self):
-        row = {"id": "g", "gateClosed": 50, "gateOpen": 70, "onlineStatus": True}
+    async def test_gate_snapshot_expires_offline(self):
+        row = {"id": "g", "onlineStatus": True}
         instance, api = self.coordinator({"gate": [row]})
         instance.set_mqtt_connected(True)
         cover = COVER_MODULE.GritHubGateCover(instance, "gate", row)
-        instance.display_snapshots["gate", "g"] = {"position": 70}
-        self.assertEqual(cover.current_cover_position, 100)
-        api.collections["gate"] = [dict(row, gateClosed=70, gateOpen=50)]
-        api.collection_errors.add("rfid")
+        instance.display_snapshots["gate", "g"] = {"open": False}
+        self.assertTrue(cover.is_closed)
+        instance.handle_mqtt_message("hub-expected", "gate", "g", "sts", {"p": 104})
+        self.assertTrue(cover.is_closed)
+        api.collections["gate"] = [dict(row, onlineStatus=False)]
         instance.data = await instance._async_update_data()
-        self.assertIsNone(cover.current_cover_position)
         self.assertIsNone(cover.is_closed)
-        instance.display_snapshots["gate", "g"] = {"position": 50}
-        api.collections["gate"][0]["onlineStatus"] = False
-        instance.data = await instance._async_update_data()
-        self.assertIsNone(cover.current_cover_position)
         self.assertFalse(instance.display_snapshots)
-
-    async def test_gate_percentage_tracks_the_observation_and_calibration(self):
-        instance, api = self.coordinator({"gate": [
-            {"id": "g", "gateClosed": 50, "gateOpen": 70}
-        ]})
-        cover = COVER_MODULE.GritHubGateCover(instance, "gate", instance.data["devices"]["gate"][0])
-        def report(**payload):
-            instance.handle_mqtt_message("hub-expected", "gate", "g", "st", payload)
-        report(p=70)
-        self.assertEqual(cover.current_cover_position, 100)
-        report(open=False)
-        self.assertTrue(cover.is_closed)
-        self.assertIsNone(cover.current_cover_position)
-        report(p=70, open=False)
-        self.assertTrue(cover.is_closed)
-        self.assertIsNone(cover.current_cover_position)
-        report(p=70)
-        api.collections["gate"] = [{"id": "g", "gateClosed": 70, "gateOpen": 50}]
-        instance.data = await instance._async_update_data()
-        self.assertIsNone(cover.current_cover_position)
-        report(p=70)
-        self.assertEqual(cover.current_cover_position, 0)
 
     async def test_partial_inventory_failure_cannot_supply_offline_diagnostic(self):
         instance, api = self.coordinator({"trigger": [{"id": "t", "onlineStatus": False}]})
@@ -418,7 +408,7 @@ class StartupHydrationTests(unittest.IsolatedAsyncioTestCase):
                     "gate",
                     device_id,
                     "tel",
-                    {"p": "100", "sts": 1},
+                    {"open": True, "sts": 1},
                 )
 
         api.telemetry_hook = respond
@@ -481,7 +471,7 @@ class StartupHydrationTests(unittest.IsolatedAsyncioTestCase):
                 "gate",
                 "device-gate",
                 "mv-d",
-                {"p": 65},
+                {"p": 65, "s": 0},
             )
         )
         self.assertFalse(
@@ -498,7 +488,7 @@ class StartupHydrationTests(unittest.IsolatedAsyncioTestCase):
                 {"p": 90, "s": 0},
             )
         )
-        self.assertTrue(
+        self.assertFalse(
             instance.data["devices"]["gate"][0][
                 coordinator_module.MQTT_STATE_KEY
             ]["open"]
@@ -1204,7 +1194,7 @@ class StartupHydrationTests(unittest.IsolatedAsyncioTestCase):
         devices["rfid"] = []
         instance, api = self.coordinator(devices)
 
-        positions = {"gate-one": "0", "gate-two": "100"}
+        states = {"gate-one": False, "gate-two": True}
 
         def respond(device_type, device_id):
             if device_type == "gate":
@@ -1213,7 +1203,7 @@ class StartupHydrationTests(unittest.IsolatedAsyncioTestCase):
                     device_type,
                     device_id,
                     "sts",
-                    {"p": positions[device_id], "sts": 1},
+                    {"state": states[device_id], "sts": 1},
                 )
 
         api.telemetry_hook = respond

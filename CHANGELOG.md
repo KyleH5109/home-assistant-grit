@@ -3,6 +3,11 @@
 All notable project changes are recorded here. This project uses semantic
 versioning for public releases.
 
+## 0.6.0 — 2026-12-19
+
+- Show the open or closed state reported by GRIT, including gates whose servo angles exceed 100 degrees. Calibration stays in GRIT.
+- Remove the gate cover `current_position` percentage. Automations using that attribute should check the open or closed state instead.
+
 ## 0.5.2 — 2026-12-15
 
 - Enlarge GRIT device artwork in Home Assistant Updates by using the full image slot for each device family. Other entity icons keep their existing size.
