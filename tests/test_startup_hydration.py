@@ -200,6 +200,26 @@ class StartupHydrationTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(entity.is_closed)
         self.assertTrue(entity.available)
 
+    async def test_gate_move_completion_uses_reported_state_and_servo_angles(self):
+        instance, _ = self.coordinator({"gate": [
+            {"id": "g", "gateClosed": 55, "gateOpen": 104}
+        ]})
+        instance.set_mqtt_connected(True)
+        cover = COVER_MODULE.GritHubGateCover(instance, "gate", instance.data["devices"]["gate"][0])
+        for payload, opened, percent in (
+            ({"s": 0, "p": 79}, False, 49),
+            ({"s": 1, "p": 104}, True, 100),
+            ({"s": 0, "p": 81}, False, 53),
+            ({"p": "104"}, True, 100),
+        ):
+            before = instance.mqtt_receive_sequence
+            instance.handle_mqtt_message("hub-expected", "gate", "g", "mv-d", payload)
+            self.assertEqual(cover.is_closed, not opened)
+            self.assertEqual(cover.current_cover_position, percent)
+            self.assertTrue(await instance.async_confirm_device_state(
+                "gate", "g", opened, after_sequence=before, timeout=0.1
+            ))
+
     async def test_calibration_does_not_expand_command_confirmation_topics(self):
         instance, _ = self.coordinator({"gate": [
             {"id": "g", "gateClosed": 50, "gateOpen": 70}
@@ -498,7 +518,7 @@ class StartupHydrationTests(unittest.IsolatedAsyncioTestCase):
                 {"p": 90, "s": 0},
             )
         )
-        self.assertTrue(
+        self.assertFalse(
             instance.data["devices"]["gate"][0][
                 coordinator_module.MQTT_STATE_KEY
             ]["open"]

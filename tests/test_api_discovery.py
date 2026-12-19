@@ -82,7 +82,8 @@ class ApiHubTests(unittest.TestCase):
             ("gate", {}, {"position": 68}),
             ("airquality", {}, {"state": False}),
             ("gate", {"gatePosition": True, "newGatePosition": 90}, {}),
-            ("gate", {"gatePosition": 101}, {}),
+            ("gate", {"gatePosition": 104}, {"position": 104}),
+            ("gate", {"gatePosition": 181}, {}),
             ("airquality", {"state": None, "desiredState": True}, {}),
             ("gate", {"onlineStatus": False}, {}),
             ("gate", {"id": "other"}, {}),
@@ -93,12 +94,12 @@ class ApiHubTests(unittest.TestCase):
             self.assertEqual(asyncio.run(client.get_display_snapshot(kind, "one")), expected)
 
     def test_gate_calibration_and_device_metadata_are_bounded(self):
-        raw = {"gateClosed": 50, "gateOpen": 96, "version": "1.2.3", "onlineStatus": False}
+        raw = {"gateClosed": 50, "gateOpen": 180, "version": "1.2.3", "onlineStatus": False}
         self.assertEqual(API.sanitize_device_data(raw, device_type="gate"), raw)
         self.assertEqual(API.sanitize_device_data(raw, device_type="trigger"),
                          {"version": "1.2.3", "onlineStatus": False})
         self.assertEqual(API.sanitize_device_data({
-            "gateClosed": True, "gateOpen": 101, "version": {}, "onlineStatus": "false",
+            "gateClosed": True, "gateOpen": 181, "version": {}, "onlineStatus": "false",
         }, device_type="gate"), {})
 
     def test_presence_collection_keeps_only_bounded_radar_configuration(self):

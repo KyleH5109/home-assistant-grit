@@ -512,7 +512,7 @@ class CoordinatorMqttTests(unittest.TestCase):
                 self.assertIs(state["open"], expected_open)
 
     def test_gate_position_only_reports_use_calibrated_endpoints(self):
-        for closed, opened in ((50, 70), (96, 40)):
+        for closed, opened in ((50, 70), (96, 40), (104, 53)):
             with self.subTest(closed=closed, opened=opened):
                 instance = self.coordinator(devices={"gate": [{
                     "id": "device-gate", "gateClosed": closed, "gateOpen": opened,
@@ -536,7 +536,7 @@ class CoordinatorMqttTests(unittest.TestCase):
         self.assertTrue(state["open"])
 
     def test_invalid_gate_positions_are_rejected(self):
-        values = (-1, 101, float("nan"), float("inf"), "50", 10**10000)
+        values = (-1, 181, float("nan"), float("inf"), "50", 10**10000)
         for value in values:
             with self.subTest(value=type(value).__name__):
                 instance = self.coordinator()

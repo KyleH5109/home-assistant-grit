@@ -241,7 +241,7 @@ class GritHubApiClient:
             return {}
         if kind == "gate":
             position = row.get("gatePosition")
-            if type(position) in (int, float) and 0 <= position <= 100:
+            if type(position) in (int, float) and 0 <= position <= 180:
                 return {"position": position}
         elif type(row.get("state")) is bool:
             return {"state": row["state"]}
@@ -523,7 +523,7 @@ def sanitize_device_data(
             sanitized["ampWarning"] = value["ampWarning"]
         for field in ("gateClosed", "gateOpen"):
             endpoint = value.get(field)
-            if type(endpoint) is int and 0 <= endpoint <= 100:
+            if type(endpoint) is int and 0 <= endpoint <= 180:
                 sanitized[field] = endpoint
 
     if device_type == "airquality":

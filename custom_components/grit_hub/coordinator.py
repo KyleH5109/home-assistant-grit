@@ -244,7 +244,7 @@ def _gate_position(value: Any) -> int | float | object:
             value = float(normalized)
         except ValueError:
             return _INVALID
-    bounded = _bounded_number(value, 0, 100)
+    bounded = _bounded_number(value, 0, 180)
     if bounded is _INVALID:
         return _INVALID
     if isinstance(bounded, float) and bounded.is_integer():
@@ -368,7 +368,7 @@ def _sanitize_mqtt_state(value: Any) -> dict[str, Any] | None:
         if field in {"open", "state", "locked", "online", "occupied"}:
             converted = _strict_bool(raw)
         elif field == "position":
-            converted = _bounded_number(raw, 0, 100)
+            converted = _bounded_number(raw, 0, 180)
         elif field == "rssi":
             converted = _bounded_number(raw, -200, 0)
         elif field in _MEASUREMENT_LIMITS:
@@ -490,6 +490,11 @@ def _preserve_mqtt_state(
         # REST-deleted identities staying absent from coordinator data.
 
 
+def _gate_reported_state(topic: str, payload: dict[str, Any]) -> bool | object:
+    aliases = ("open", "state", "s") if topic in {"s", "mv-d"} else ("open", "state")
+    return _first_valid(payload, aliases, _strict_bool)
+
+
 def _payload_state(
     device_type: str, message_type: str, payload: dict[str, Any]
 ) -> dict[str, Any] | None:
@@ -511,15 +516,12 @@ def _payload_state(
             position = _first_valid(
                 payload,
                 ("position",),
-                lambda value: _bounded_number(value, 0, 100),
+                lambda value: _bounded_number(value, 0, 180),
             )
         if position is not _INVALID:
             updates["position"] = position
 
-        open_aliases = ("open", "state")
-        if root_message_type == "s":
-            open_aliases += ("s",)
-        open_state = _first_valid(payload, open_aliases, _strict_bool)
+        open_state = _gate_reported_state(root_message_type, payload)
         if open_state is not _INVALID:
             updates["open"] = open_state
         elif position is not _INVALID:
@@ -3855,12 +3857,16 @@ class GritHubCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if (
             device_type == "gate" and root_message_type in _GATE_POSITION_REPORTS
             and "position" in updates
-            and _first_valid(payload, ("open", "state"), _strict_bool) is _INVALID
+            and _gate_reported_state(root_message_type, payload) is _INVALID
         ):
             closed, opened = device.get("gateClosed"), device.get("gateOpen")
             if closed is not None and opened is not None and closed != opened:
                 position = updates["position"]
                 updates["open"] = abs(position - opened) < abs(position - closed)
+                # A calibrated endpoint is direct evidence even when the
+                # legacy thresholds miss it or the travel is reversed.
+                if position in (closed, opened):
+                    observed_open = updates["open"]
 
         next_state = dict(previous_state)
         if (

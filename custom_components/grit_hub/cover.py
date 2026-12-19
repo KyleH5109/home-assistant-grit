@@ -33,12 +33,12 @@ def _bounded_position(value, device):
     """Scale a live servo observation across the gate's calibrated travel."""
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
-    if not 0 <= value <= 100 or not math.isfinite(value):
+    if not 0 <= value <= 180 or not math.isfinite(value):
         return None
     closed = device.get("gateClosed")
     opened = device.get("gateOpen")
     if closed is None and opened is None:
-        return round(value)
+        return round(value) if value <= 100 else None
     if closed is None or opened is None or opened == closed:
         return None
     return max(0, min(100, round(100 * (value - closed) / (opened - closed))))

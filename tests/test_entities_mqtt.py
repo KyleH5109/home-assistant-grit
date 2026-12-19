@@ -1131,6 +1131,7 @@ class EntityMqttTests(unittest.TestCase):
         for closed, opened, position, percent in (
             (50, 96, 50, 0), (40, 96, 40, 0), (36, 96, 96, 100),
             (40, 96, 68, 50), (96, 40, 82, 25),
+            (53, 104, 104, 100), (180, 40, 110, 50),
         ):
             with self.subTest(closed=closed, opened=opened, position=position):
                 self.gate.update(gateClosed=closed, gateOpen=opened)
